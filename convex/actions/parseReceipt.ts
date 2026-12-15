@@ -145,6 +145,24 @@ interface HandwrittenTip {
   raw_text?: string;
 }
 
+export type RejectionReason =
+  | "landscape_photo"
+  | "document"
+  | "blurry"
+  | "other"
+  // Checked before calling the API, which rejects these with an HTTP 400
+  | "unsupported_format"
+  | "too_large";
+
+// Image types and size the Claude API accepts
+const SUPPORTED_MEDIA_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+] as const;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
 // Response type for parsed receipt data
 export type ParsedReceipt =
   | {
@@ -161,7 +179,7 @@ export type ParsedReceipt =
     }
   | {
       error: string;
-      rejection_reason: "landscape_photo" | "document" | "blurry" | "other";
+      rejection_reason: RejectionReason;
       description: string;
     };
 
@@ -200,16 +218,31 @@ export const parseReceipt = action({
       throw new Error("Image not found in storage");
     }
 
+    // Photos the API would reject: tell the user instead of failing (and
+    // alerting) on the API's HTTP 400.
+    if (
+      !(SUPPORTED_MEDIA_TYPES as readonly string[]).includes(imageBlob.type)
+    ) {
+      return {
+        error: "unsupported_image",
+        rejection_reason: "unsupported_format",
+        description: `Unsupported image type: ${imageBlob.type || "unknown"}`,
+      };
+    }
+    if (imageBlob.size > MAX_IMAGE_BYTES) {
+      return {
+        error: "image_too_large",
+        rejection_reason: "too_large",
+        description: `Image is ${(imageBlob.size / 1024 / 1024).toFixed(1)} MB`,
+      };
+    }
+
     // Convert blob to base64
     const arrayBuffer = await imageBlob.arrayBuffer();
     const base64 = Buffer.from(arrayBuffer).toString("base64");
 
     // Determine media type from blob
-    const mediaType = imageBlob.type as
-      | "image/jpeg"
-      | "image/png"
-      | "image/gif"
-      | "image/webp";
+    const mediaType = imageBlob.type as (typeof SUPPORTED_MEDIA_TYPES)[number];
 
     // Initialize Anthropic client (API key from environment)
     const anthropic = new Anthropic({

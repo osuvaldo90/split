@@ -102,11 +102,14 @@ export default defineSchema({
     requestId: v.optional(v.string()), // Convex request ID, for log lookup
   }).index("by_group", ["groupId"]),
 
-  // Hourly rate-limit counters, one document per budget ("client" for
-  // anything a caller can trigger, "server" for backend-only failures), so
-  // client floods never write the document server records use.
+  // Hourly rate-limit counters, one document per budget (see errors.ts), so
+  // a flood in one budget never writes the documents the others use.
   errorBudgets: defineTable({
-    budget: v.union(v.literal("client"), v.literal("server")),
+    budget: v.union(
+      v.literal("browser"),
+      v.literal("publicAction"),
+      v.literal("server"),
+    ),
     hourStart: v.number(),
     alertsThisHour: v.number(),
     eventsThisHour: v.number(),

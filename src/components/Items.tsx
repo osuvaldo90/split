@@ -39,6 +39,14 @@ const REJECTION_MESSAGES: Record<string, { title: string; hint: string }> = {
     title: "We couldn't recognize this as a receipt",
     hint: "Try taking a clearer photo of your receipt",
   },
+  unsupported_format: {
+    title: "This image format isn't supported",
+    hint: "Use a JPEG, PNG, GIF or WebP photo, or take the photo with the camera button",
+  },
+  too_large: {
+    title: "This photo is too large (over 5 MB)",
+    hint: "Try a lower-resolution photo or a screenshot of the receipt",
+  },
 };
 
 export default function Items() {

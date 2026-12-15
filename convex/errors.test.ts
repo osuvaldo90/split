@@ -7,8 +7,8 @@ import { moduleFromStack, toUnexpectedConvexError } from "./functions";
 import {
   EVENT_RETENTION_MS,
   HOUR_MS,
-  MAX_CLIENT_ALERTS_PER_HOUR,
-  MAX_CLIENT_EVENTS_PER_HOUR,
+  MAX_BROWSER_ALERTS_PER_HOUR,
+  MAX_BROWSER_EVENTS_PER_HOUR,
   normalizeMessage,
   redactSessionCodes,
 } from "./errors";
@@ -149,14 +149,14 @@ describe("errors:report", () => {
 
   it("caps immediate alerts per hour", async () => {
     const t = convexTest(schema);
-    for (let i = 0; i <= MAX_CLIENT_ALERTS_PER_HOUR; i++) {
+    for (let i = 0; i <= MAX_BROWSER_ALERTS_PER_HOUR; i++) {
       await t.mutation(api.errors.report, {
         source: "frontend",
         functionName: `items:fn${String.fromCharCode(97 + i)}`,
         message: "boom",
       });
     }
-    expect(await scheduledAlerts(t)).toHaveLength(MAX_CLIENT_ALERTS_PER_HOUR);
+    expect(await scheduledAlerts(t)).toHaveLength(MAX_BROWSER_ALERTS_PER_HOUR);
     const unalerted = (await groups(t)).filter((g) => g.unalertedCount > 0);
     expect(unalerted).toHaveLength(1);
   });
@@ -165,14 +165,14 @@ describe("errors:report", () => {
 describe("flood protection", () => {
   it("a flood of browser reports can't hide a backend failure", async () => {
     const t = convexTest(schema);
-    for (let i = 0; i < MAX_CLIENT_EVENTS_PER_HOUR + 5; i++) {
+    for (let i = 0; i < MAX_BROWSER_EVENTS_PER_HOUR + 5; i++) {
       await t.mutation(api.errors.report, {
         source: "frontend",
         message: `spam ${String.fromCharCode(97 + (i % 26))}${"z".repeat(Math.floor(i / 26))}`,
       });
     }
     const before = (await scheduledAlerts(t)).length;
-    expect(before).toBe(MAX_CLIENT_ALERTS_PER_HOUR);
+    expect(before).toBe(MAX_BROWSER_ALERTS_PER_HOUR);
 
     await t.mutation(internal.errors.record, {
       source: "healthcheck",
@@ -185,6 +185,19 @@ describe("flood protection", () => {
       "update RECEIPT_MODEL",
     );
 
+    // A receipt-scan failure during the flood still alerts with its details.
+    await t.mutation(internal.errors.record, {
+      source: "backend",
+      functionName: "actions/parseReceipt",
+      message: "credit balance is too low",
+      clientTriggered: true,
+    });
+    const afterScan = await scheduledAlerts(t);
+    expect(afterScan).toHaveLength(before + 2);
+    expect(afterScan[afterScan.length - 1].args[0].body).toContain(
+      "credit balance",
+    );
+
     // New browser error kinds past the cap share one overflow group.
     const all = await groups(t);
     expect(all.filter((g) => g.signature === "overflow")).toHaveLength(1);
@@ -195,7 +208,7 @@ describe("flood protection", () => {
 });
 
 describe("budgets", () => {
-  it("public-action failures use the client budget, not the server one", async () => {
+  it("public-action failures have their own budget", async () => {
     const t = convexTest(schema);
     await t.mutation(internal.errors.record, {
       source: "backend",
@@ -211,8 +224,9 @@ describe("budgets", () => {
       ctx.db.query("errorBudgets").collect(),
     );
     const byName = Object.fromEntries(budgets.map((b) => [b.budget, b]));
-    expect(byName.client.eventsThisHour).toBe(1);
+    expect(byName.publicAction.eventsThisHour).toBe(1);
     expect(byName.server.eventsThisHour).toBe(1);
+    expect(byName.browser).toBeUndefined();
   });
 });
 
@@ -249,9 +263,14 @@ describe("hourly digest", () => {
     expect(alerts[1].args[0].body).toContain("2x items:add: boom");
     expect((await groups(t))[0].unalertedCount).toBe(0);
 
+    // The cron entry point runs the same job.
+    await report(t, "boom");
+    await t.action(internal.errors.runHourly, {});
+    expect(await scheduledAlerts(t)).toHaveLength(3);
+
     // Nothing new: no digest.
     await t.mutation(internal.errors.hourly, {});
-    expect(await scheduledAlerts(t)).toHaveLength(2);
+    expect(await scheduledAlerts(t)).toHaveLength(3);
   });
 });
 

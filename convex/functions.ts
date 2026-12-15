@@ -81,6 +81,13 @@ export function moduleFromStack(stack: string | undefined): string | undefined {
 type Handler = (ctx: unknown, ...args: unknown[]) => unknown;
 type ActionCtx = {
   runMutation: (ref: typeof internal.errors.record, args: object) => unknown;
+  scheduler: {
+    runAfter: (
+      delayMs: number,
+      ref: typeof internal.alerts.send,
+      args: object,
+    ) => unknown;
+  };
 };
 
 function wrapHandler(handler: Handler): Handler {
@@ -119,7 +126,27 @@ const wrapActionHandler =
           clientTriggered,
         });
       } catch (recordError) {
+        // Recording itself is broken: alert directly so this isn't silent.
         console.error("Could not record error:", recordError);
+        try {
+          await (ctx as ActionCtx).scheduler.runAfter(0, internal.alerts.send, {
+            title: `Error in ${moduleFromStack(stack) ?? "an action"} (and recording it failed)`,
+            body: [
+              (error instanceof Error ? error.message : String(error)).slice(
+                0,
+                MAX_ERROR_MESSAGE_LENGTH,
+              ),
+              "",
+              `Recording failed with: ${recordError instanceof Error ? recordError.message : String(recordError)}`.slice(
+                0,
+                MAX_ERROR_MESSAGE_LENGTH,
+              ),
+            ].join("\n"),
+            priority: "high",
+          });
+        } catch (alertError) {
+          console.error("Could not send alert either:", alertError);
+        }
       }
       const data: UnexpectedErrorData = {
         kind: "unexpected",

@@ -13,6 +13,6 @@ crons.daily(
 );
 
 // Records failed scheduled functions and sends the digest of repeat errors.
-crons.hourly("error digest", { minuteUTC: 7 }, internal.errors.hourly, {});
+crons.hourly("error digest", { minuteUTC: 7 }, internal.errors.runHourly, {});
 
 export default crons;

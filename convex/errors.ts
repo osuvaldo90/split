@@ -9,7 +9,7 @@
 //      an hour, and rolls later ones into one hourly digest.
 
 import { v, type Infer } from "convex/values";
-import { internalMutation, mutation } from "./functions";
+import { internalAction, internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -18,21 +18,26 @@ import { alertPriority, errorSource } from "./schema";
 export const HOUR_MS = 60 * 60 * 1000;
 // A group alerts at most once per cooldown; repeats go into the digest.
 export const ALERT_COOLDOWN_MS = HOUR_MS;
-// Hourly caps, in two budgets kept in separate documents:
-//  - "client": anything a caller can trigger: browser reports (errors:report
-//    is public, since the app has no login) and failures of public actions.
+// Hourly caps, in three budgets kept in separate documents:
+//  - "browser": reports to errors:report, which is public (the app has no
+//    login), so anyone can send anything.
+//  - "publicAction": failures of public actions (e.g. receipt scans). Callers
+//    can trigger these, but the error text comes from the backend.
 //  - "server": failures only the backend can cause (health checks, scheduled
 //    functions, internal actions).
-// A flood of client-triggered errors can neither use up the server budget nor
-// cause write conflicts on the document server records depend on.
-export const MAX_CLIENT_ALERTS_PER_HOUR = 10;
-export const MAX_CLIENT_EVENTS_PER_HOUR = 500;
+// A flood in one budget can't use up another's alerts or cause write
+// conflicts on its document. Only browser reports are ever folded into the
+// overflow group, so backend-recorded errors always keep their details.
+export const MAX_BROWSER_ALERTS_PER_HOUR = 10;
+export const MAX_BROWSER_EVENTS_PER_HOUR = 500;
+export const MAX_PUBLIC_ACTION_ALERTS_PER_HOUR = 10;
+export const MAX_PUBLIC_ACTION_EVENTS_PER_HOUR = 500;
 export const MAX_SERVER_ALERTS_PER_HOUR = 20;
 export const MAX_SERVER_EVENTS_PER_HOUR = 500;
 // Retention, enforced by the hourly job.
 export const EVENT_RETENTION_MS = 30 * 24 * HOUR_MS;
 export const GROUP_RETENTION_MS = 90 * 24 * HOUR_MS;
-const CLEANUP_BATCH = 1000; // More than the hourly event caps combined
+const CLEANUP_BATCH = 2000; // More than the hourly event caps combined
 const DIGEST_MAX_LINES = 10;
 
 const MAX_MESSAGE = 1000;
@@ -92,7 +97,22 @@ function deploymentName(): string {
   return url.match(/^https?:\/\/([^.]+)/)?.[1] ?? "unknown deployment";
 }
 
-type Budget = "client" | "server";
+type Budget = "browser" | "publicAction" | "server";
+
+const CAPS: Record<Budget, { alerts: number; events: number }> = {
+  browser: {
+    alerts: MAX_BROWSER_ALERTS_PER_HOUR,
+    events: MAX_BROWSER_EVENTS_PER_HOUR,
+  },
+  publicAction: {
+    alerts: MAX_PUBLIC_ACTION_ALERTS_PER_HOUR,
+    events: MAX_PUBLIC_ACTION_EVENTS_PER_HOUR,
+  },
+  server: {
+    alerts: MAX_SERVER_ALERTS_PER_HOUR,
+    events: MAX_SERVER_EVENTS_PER_HOUR,
+  },
+};
 
 async function getBudget(ctx: MutationCtx, budget: Budget, now: number) {
   const fresh = { hourStart: now, alertsThisHour: 0, eventsThisHour: 0 };
@@ -131,8 +151,11 @@ export async function recordError(
       MAX_MESSAGE,
     ) || "Unknown error";
   const fromBrowser = input.source === "frontend";
-  const budgetName: Budget =
-    fromBrowser || input.clientTriggered ? "client" : "server";
+  const budgetName: Budget = fromBrowser
+    ? "browser"
+    : input.clientTriggered
+      ? "publicAction"
+      : "server";
   const functionName =
     fromBrowser && input.functionName && !FUNCTION_NAME.test(input.functionName)
       ? undefined
@@ -141,14 +164,7 @@ export async function recordError(
     input.priority ?? (input.source === "healthcheck" ? "high" : "default");
   const budget = await getBudget(ctx, budgetName, now);
   const { eventsThisHour, alertsThisHour } = budget;
-  const eventCap =
-    budgetName === "client"
-      ? MAX_CLIENT_EVENTS_PER_HOUR
-      : MAX_SERVER_EVENTS_PER_HOUR;
-  const alertCap =
-    budgetName === "client"
-      ? MAX_CLIENT_ALERTS_PER_HOUR
-      : MAX_SERVER_ALERTS_PER_HOUR;
+  const { events: eventCap, alerts: alertCap } = CAPS[budgetName];
 
   // Test alerts are always new so each run of errors:sendTest alerts.
   let signature = [
@@ -166,7 +182,7 @@ export async function recordError(
   // Over the hourly cap, new kinds of browser-reported errors are counted in
   // one overflow group so a flood of distinct reports can't grow the table
   // without bound. Errors the backend detects always keep their own group.
-  if (!group && budgetName === "client" && eventsThisHour >= eventCap) {
+  if (!group && fromBrowser && eventsThisHour >= eventCap) {
     signature = "overflow";
     group = await ctx.db
       .query("errorGroups")
@@ -318,7 +334,20 @@ export const sendTest = internalMutation({
 });
 
 /**
- * Hourly (crons.ts):
+ * Cron entry point for `hourly`. Crons don't appear in _scheduled_functions,
+ * so a broken hourly job would otherwise fail silently. Running it from a
+ * wrapped action means a failure is recorded and alerted (and if recording is
+ * what's broken, the wrapper sends the alert directly).
+ */
+export const runHourly = internalAction({
+  args: {},
+  handler: async (ctx) => {
+    await ctx.runMutation(internal.errors.hourly, {});
+  },
+});
+
+/**
+ * Hourly (crons.ts, via runHourly):
  *  - records scheduled functions that failed since the last run
  *  - deletes events older than 30 days and groups not seen for 90 days
  *  - sends one digest of errors that were throttled since their last alert
