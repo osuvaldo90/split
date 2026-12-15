@@ -9,7 +9,9 @@
 //      ConvexError({ kind: "unexpected", message })
 //    so the browser can report it to errors:report. A failing mutation can't
 //    record the error itself (its writes, including any record, roll back).
-//    The stack is not sent to the browser; it stays in the Convex logs.
+//    Anyone with a session code can read this, so the message is scrubbed of
+//    document IDs and quoted values and has no stack. Full details stay in
+//    the Convex logs (console.error below).
 //  - actions: record it on the server (errors:record) with the full message
 //    and stack, then rethrow ConvexError({ kind: "unexpected", reported: true })
 //    with no details, since action errors often carry upstream API text.
@@ -43,15 +45,26 @@ export type UnexpectedErrorData = {
   reported?: boolean;
 };
 
+/** Remove data values from an error message before a browser sees it. */
+export function scrubErrorMessage(message: string): string {
+  return message
+    .replace(/\b[a-z0-9]{32}\b/g, "<id>") // Convex document IDs
+    .replace(/"[^"]*"|'[^']*'|`[^`]*`/g, "<value>"); // Quoted values
+}
+
 /** Convert a non-ConvexError into a ConvexError the client can read. */
 export function toUnexpectedConvexError(
   error: unknown,
 ): ConvexError<UnexpectedErrorData> {
+  const name = error instanceof Error ? error.name : "Error";
   const message =
     error instanceof Error ? error.message : String(error ?? "Unknown error");
   return new ConvexError({
     kind: "unexpected",
-    message: message.slice(0, MAX_ERROR_MESSAGE_LENGTH),
+    message: `${name}: ${scrubErrorMessage(message)}`.slice(
+      0,
+      MAX_ERROR_MESSAGE_LENGTH,
+    ),
   });
 }
 
@@ -82,8 +95,12 @@ function wrapHandler(handler: Handler): Handler {
   };
 }
 
-function wrapActionHandler(handler: Handler): Handler {
-  return async (ctx, ...args) => {
+// Public actions pass clientTriggered so their failures count against the
+// budget callers can use up (see errors.ts), not the backend-only one.
+const wrapActionHandler =
+  (clientTriggered: boolean) =>
+  (handler: Handler): Handler =>
+  async (ctx, ...args) => {
     try {
       return await handler(ctx, ...args);
     } catch (error) {
@@ -99,6 +116,7 @@ function wrapActionHandler(handler: Handler): Handler {
             : String(error)
           ).slice(0, MAX_ERROR_MESSAGE_LENGTH),
           stack: stack?.slice(0, MAX_ERROR_STACK_LENGTH),
+          clientTriggered,
         });
       } catch (recordError) {
         console.error("Could not record error:", recordError);
@@ -111,7 +129,6 @@ function wrapActionHandler(handler: Handler): Handler {
       throw new ConvexError(data);
     }
   };
-}
 
 // A function definition is either a bare handler or { args, returns, handler }.
 function wrapDefinition(
@@ -134,7 +151,10 @@ function wrapBuilder<B>(builder: B, wrap = wrapHandler): B {
 
 export const query = wrapBuilder(rawQuery);
 export const mutation = wrapBuilder(rawMutation);
-export const action = wrapBuilder(rawAction, wrapActionHandler);
+export const action = wrapBuilder(rawAction, wrapActionHandler(true));
 export const internalQuery = wrapBuilder(rawInternalQuery);
 export const internalMutation = wrapBuilder(rawInternalMutation);
-export const internalAction = wrapBuilder(rawInternalAction, wrapActionHandler);
+export const internalAction = wrapBuilder(
+  rawInternalAction,
+  wrapActionHandler(false),
+);

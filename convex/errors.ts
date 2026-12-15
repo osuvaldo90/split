@@ -18,11 +18,15 @@ import { alertPriority, errorSource } from "./schema";
 export const HOUR_MS = 60 * 60 * 1000;
 // A group alerts at most once per cooldown; repeats go into the digest.
 export const ALERT_COOLDOWN_MS = HOUR_MS;
-// Hourly caps. Browser reports (errors:report is public, since the app has no
-// login) get their own budget, so a flood of them can't use up the budget of
-// failures the backend detects itself (health checks, scheduled functions).
-export const MAX_BROWSER_ALERTS_PER_HOUR = 10;
-export const MAX_BROWSER_EVENTS_PER_HOUR = 500;
+// Hourly caps, in two budgets kept in separate documents:
+//  - "client": anything a caller can trigger: browser reports (errors:report
+//    is public, since the app has no login) and failures of public actions.
+//  - "server": failures only the backend can cause (health checks, scheduled
+//    functions, internal actions).
+// A flood of client-triggered errors can neither use up the server budget nor
+// cause write conflicts on the document server records depend on.
+export const MAX_CLIENT_ALERTS_PER_HOUR = 10;
+export const MAX_CLIENT_EVENTS_PER_HOUR = 500;
 export const MAX_SERVER_ALERTS_PER_HOUR = 20;
 export const MAX_SERVER_EVENTS_PER_HOUR = 500;
 // Retention, enforced by the hourly job.
@@ -39,6 +43,7 @@ type Source = Infer<typeof errorSource>;
 type Priority = Infer<typeof alertPriority>;
 
 export type ErrorInput = {
+  clientTriggered?: boolean;
   source: Source;
   functionName?: string;
   message: string;
@@ -87,28 +92,23 @@ function deploymentName(): string {
   return url.match(/^https?:\/\/([^.]+)/)?.[1] ?? "unknown deployment";
 }
 
-const ZERO_COUNTERS = {
-  browserAlertsThisHour: 0,
-  browserEventsThisHour: 0,
-  serverAlertsThisHour: 0,
-  serverEventsThisHour: 0,
-};
+type Budget = "client" | "server";
 
-async function getState(ctx: MutationCtx, now: number) {
-  let state = await ctx.db.query("errorAlertState").first();
-  if (!state) {
-    const id = await ctx.db.insert("errorAlertState", {
-      hourStart: now,
-      ...ZERO_COUNTERS,
-      lastSweepAt: now,
-    });
-    state = (await ctx.db.get(id))!;
+async function getBudget(ctx: MutationCtx, budget: Budget, now: number) {
+  const fresh = { hourStart: now, alertsThisHour: 0, eventsThisHour: 0 };
+  const existing = await ctx.db
+    .query("errorBudgets")
+    .withIndex("by_budget", (q) => q.eq("budget", budget))
+    .unique();
+  if (!existing) {
+    const id = await ctx.db.insert("errorBudgets", { budget, ...fresh });
+    return (await ctx.db.get(id))!;
   }
-  if (now - state.hourStart >= HOUR_MS) {
-    await ctx.db.patch(state._id, { hourStart: now, ...ZERO_COUNTERS });
-    state = { ...state, hourStart: now, ...ZERO_COUNTERS };
+  if (now - existing.hourStart >= HOUR_MS) {
+    await ctx.db.patch(existing._id, fresh);
+    return { ...existing, ...fresh };
   }
-  return state;
+  return existing;
 }
 
 // Function names as getFunctionName() formats them, e.g. "items:add" or
@@ -131,25 +131,24 @@ export async function recordError(
       MAX_MESSAGE,
     ) || "Unknown error";
   const fromBrowser = input.source === "frontend";
+  const budgetName: Budget =
+    fromBrowser || input.clientTriggered ? "client" : "server";
   const functionName =
     fromBrowser && input.functionName && !FUNCTION_NAME.test(input.functionName)
       ? undefined
       : input.functionName?.slice(0, MAX_SHORT);
   const priority: Priority =
     input.priority ?? (input.source === "healthcheck" ? "high" : "default");
-  const state = await getState(ctx, now);
-  const eventsThisHour = fromBrowser
-    ? state.browserEventsThisHour
-    : state.serverEventsThisHour;
-  const eventCap = fromBrowser
-    ? MAX_BROWSER_EVENTS_PER_HOUR
-    : MAX_SERVER_EVENTS_PER_HOUR;
-  const alertsThisHour = fromBrowser
-    ? state.browserAlertsThisHour
-    : state.serverAlertsThisHour;
-  const alertCap = fromBrowser
-    ? MAX_BROWSER_ALERTS_PER_HOUR
-    : MAX_SERVER_ALERTS_PER_HOUR;
+  const budget = await getBudget(ctx, budgetName, now);
+  const { eventsThisHour, alertsThisHour } = budget;
+  const eventCap =
+    budgetName === "client"
+      ? MAX_CLIENT_EVENTS_PER_HOUR
+      : MAX_SERVER_EVENTS_PER_HOUR;
+  const alertCap =
+    budgetName === "client"
+      ? MAX_CLIENT_ALERTS_PER_HOUR
+      : MAX_SERVER_ALERTS_PER_HOUR;
 
   // Test alerts are always new so each run of errors:sendTest alerts.
   let signature = [
@@ -167,7 +166,7 @@ export async function recordError(
   // Over the hourly cap, new kinds of browser-reported errors are counted in
   // one overflow group so a flood of distinct reports can't grow the table
   // without bound. Errors the backend detects always keep their own group.
-  if (!group && fromBrowser && eventsThisHour >= eventCap) {
+  if (!group && budgetName === "client" && eventsThisHour >= eventCap) {
     signature = "overflow";
     group = await ctx.db
       .query("errorGroups")
@@ -254,18 +253,10 @@ export async function recordError(
       unalertedCount: current.unalertedCount + 1,
     });
   }
-  await ctx.db.patch(
-    state._id,
-    fromBrowser
-      ? {
-          browserEventsThisHour: eventsThisHour + 1,
-          browserAlertsThisHour: alertsThisHour + (alertNow ? 1 : 0),
-        }
-      : {
-          serverEventsThisHour: eventsThisHour + 1,
-          serverAlertsThisHour: alertsThisHour + (alertNow ? 1 : 0),
-        },
-  );
+  await ctx.db.patch(budget._id, {
+    eventsThisHour: eventsThisHour + 1,
+    alertsThisHour: alertsThisHour + (alertNow ? 1 : 0),
+  });
 
   return groupId;
 }
@@ -291,7 +282,10 @@ export const report = mutation({
   },
 });
 
-/** For backend code (actions, health checks) to record a failure. */
+/**
+ * For backend code (actions, health checks) to record a failure. Set
+ * clientTriggered when a caller could cause it (e.g. in a public action).
+ */
 export const record = internalMutation({
   args: {
     source: errorSource,
@@ -299,6 +293,7 @@ export const record = internalMutation({
     message: v.string(),
     stack: v.optional(v.string()),
     priority: v.optional(alertPriority),
+    clientTriggered: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await recordError(ctx, args);
@@ -332,10 +327,16 @@ export const hourly = internalMutation({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
-    const state = await getState(ctx, now);
+    let sweep = await ctx.db.query("errorSweepState").first();
+    if (!sweep) {
+      const id = await ctx.db.insert("errorSweepState", { lastSweepAt: now });
+      sweep = (await ctx.db.get(id))!;
+    }
 
-    // 1. Failed scheduled functions. Failures of alerts:send itself are
-    //    skipped so a broken ntfy can't alert about itself in a loop.
+    // 1. Failed scheduled functions. Skipped:
+    //  - alerts:send, so a broken ntfy can't alert about itself in a loop
+    //  - wrapped actions, which already recorded their own failure
+    //    (their error is a ConvexError marked "reported":true)
     const recent = await ctx.db.system
       .query("_scheduled_functions")
       .order("desc")
@@ -344,9 +345,10 @@ export const hourly = internalMutation({
       if (
         fn.state.kind === "failed" &&
         fn.completedTime !== undefined &&
-        fn.completedTime > state.lastSweepAt &&
+        fn.completedTime > sweep.lastSweepAt &&
         fn.completedTime <= now &&
-        !fn.name.startsWith("alerts")
+        !fn.name.startsWith("alerts") &&
+        !fn.state.error.includes('"reported":true')
       ) {
         await recordError(ctx, {
           source: "scheduled",
@@ -355,7 +357,7 @@ export const hourly = internalMutation({
         });
       }
     }
-    await ctx.db.patch(state._id, { lastSweepAt: now });
+    await ctx.db.patch(sweep._id, { lastSweepAt: now });
 
     // 2. Retention.
     const oldEvents = await ctx.db

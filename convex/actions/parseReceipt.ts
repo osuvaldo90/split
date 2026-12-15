@@ -257,6 +257,7 @@ export const parseReceipt = action({
         functionName: "actions/parseReceipt:parseReceipt",
         message: "Receipt scan was declined by the model (refusal)",
         priority: "low",
+        clientTriggered: true,
       });
       return { error: "Receipt scan was declined by the model", raw: "" };
     }

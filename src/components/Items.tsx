@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ConvexError } from "convex/values";
 import { useOutletContext } from "react-router";
 import { useAction, useMutation } from "../lib/convex";
 import { getErrorMessage, reportError } from "../lib/errorReporting";
@@ -113,7 +114,8 @@ export default function Items() {
       }));
 
       if (!currentParticipantId) {
-        throw new Error("Must be joined to upload receipt");
+        // Expected (shown to the user, not reported)
+        throw new ConvexError("Must be joined to upload receipt");
       }
       await addBulk({
         sessionId: session._id,

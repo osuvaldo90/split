@@ -7,8 +7,8 @@ import { moduleFromStack, toUnexpectedConvexError } from "./functions";
 import {
   EVENT_RETENTION_MS,
   HOUR_MS,
-  MAX_BROWSER_ALERTS_PER_HOUR,
-  MAX_BROWSER_EVENTS_PER_HOUR,
+  MAX_CLIENT_ALERTS_PER_HOUR,
+  MAX_CLIENT_EVENTS_PER_HOUR,
   normalizeMessage,
   redactSessionCodes,
 } from "./errors";
@@ -49,9 +49,16 @@ describe("function wrappers", () => {
     const converted = toUnexpectedConvexError(new TypeError("x is undefined"));
     expect(converted).toBeInstanceOf(ConvexError);
     expect(converted.data.kind).toBe("unexpected");
-    expect(converted.data.message).toBe("x is undefined");
+    expect(converted.data.message).toBe("TypeError: x is undefined");
     // The server stack stays in the logs; browsers don't get it.
     expect(converted.data).not.toHaveProperty("stack");
+  });
+
+  it("scrubs IDs and quoted values from messages browsers see", () => {
+    const converted = toUnexpectedConvexError(
+      new Error(`Item jh783wxjydf5p1pdmrxj28dye18m4trw has name "Secret"`),
+    );
+    expect(converted.data.message).toBe("Error: Item <id> has name <value>");
   });
 
   it("finds the failing module in an action's stack", () => {
@@ -142,14 +149,14 @@ describe("errors:report", () => {
 
   it("caps immediate alerts per hour", async () => {
     const t = convexTest(schema);
-    for (let i = 0; i <= MAX_BROWSER_ALERTS_PER_HOUR; i++) {
+    for (let i = 0; i <= MAX_CLIENT_ALERTS_PER_HOUR; i++) {
       await t.mutation(api.errors.report, {
         source: "frontend",
         functionName: `items:fn${String.fromCharCode(97 + i)}`,
         message: "boom",
       });
     }
-    expect(await scheduledAlerts(t)).toHaveLength(MAX_BROWSER_ALERTS_PER_HOUR);
+    expect(await scheduledAlerts(t)).toHaveLength(MAX_CLIENT_ALERTS_PER_HOUR);
     const unalerted = (await groups(t)).filter((g) => g.unalertedCount > 0);
     expect(unalerted).toHaveLength(1);
   });
@@ -158,14 +165,14 @@ describe("errors:report", () => {
 describe("flood protection", () => {
   it("a flood of browser reports can't hide a backend failure", async () => {
     const t = convexTest(schema);
-    for (let i = 0; i < MAX_BROWSER_EVENTS_PER_HOUR + 5; i++) {
+    for (let i = 0; i < MAX_CLIENT_EVENTS_PER_HOUR + 5; i++) {
       await t.mutation(api.errors.report, {
         source: "frontend",
         message: `spam ${String.fromCharCode(97 + (i % 26))}${"z".repeat(Math.floor(i / 26))}`,
       });
     }
     const before = (await scheduledAlerts(t)).length;
-    expect(before).toBe(MAX_BROWSER_ALERTS_PER_HOUR);
+    expect(before).toBe(MAX_CLIENT_ALERTS_PER_HOUR);
 
     await t.mutation(internal.errors.record, {
       source: "healthcheck",
@@ -184,6 +191,28 @@ describe("flood protection", () => {
     expect(all.find((g) => g.source === "healthcheck")?.message).toContain(
       "RECEIPT_MODEL",
     );
+  });
+});
+
+describe("budgets", () => {
+  it("public-action failures use the client budget, not the server one", async () => {
+    const t = convexTest(schema);
+    await t.mutation(internal.errors.record, {
+      source: "backend",
+      functionName: "actions/parseReceipt",
+      message: "boom",
+      clientTriggered: true,
+    });
+    await t.mutation(internal.errors.record, {
+      source: "healthcheck",
+      message: "model missing",
+    });
+    const budgets = await t.run((ctx) =>
+      ctx.db.query("errorBudgets").collect(),
+    );
+    const byName = Object.fromEntries(budgets.map((b) => [b.budget, b]));
+    expect(byName.client.eventsThisHour).toBe(1);
+    expect(byName.server.eventsThisHour).toBe(1);
   });
 });
 

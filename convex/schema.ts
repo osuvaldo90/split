@@ -102,15 +102,18 @@ export default defineSchema({
     requestId: v.optional(v.string()), // Convex request ID, for log lookup
   }).index("by_group", ["groupId"]),
 
-  // Singleton: hourly counters for rate limits (separate budgets for
-  // browser reports and backend-detected errors) and the scheduled-function
-  // sweep watermark.
-  errorAlertState: defineTable({
+  // Hourly rate-limit counters, one document per budget ("client" for
+  // anything a caller can trigger, "server" for backend-only failures), so
+  // client floods never write the document server records use.
+  errorBudgets: defineTable({
+    budget: v.union(v.literal("client"), v.literal("server")),
     hourStart: v.number(),
-    browserAlertsThisHour: v.number(),
-    browserEventsThisHour: v.number(),
-    serverAlertsThisHour: v.number(),
-    serverEventsThisHour: v.number(),
+    alertsThisHour: v.number(),
+    eventsThisHour: v.number(),
+  }).index("by_budget", ["budget"]),
+
+  // Singleton: watermark for the hourly failed-scheduled-function sweep.
+  errorSweepState: defineTable({
     lastSweepAt: v.number(),
   }),
 });
