@@ -216,8 +216,10 @@ export const parseReceipt = action({
 
     // Call Claude Vision API with structured outputs beta
     const response = await anthropic.beta.messages.create({
-      model: "claude-sonnet-4-5-20250929",
-      max_tokens: 2048,
+      model: "claude-sonnet-5-5",
+      // Sonnet 5.5 thinks adaptively by default; thinking tokens count toward
+      // max_tokens, so leave headroom for both reasoning and the JSON output.
+      max_tokens: 16000,
       betas: ["structured-outputs-2025-11-13"],
       messages: [
         {
@@ -244,9 +246,15 @@ export const parseReceipt = action({
       },
     });
 
-    // Extract text from response - structured outputs guarantees valid JSON
-    const responseText =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    // Safety classifiers can decline a request (HTTP 200, no JSON body)
+    if (response.stop_reason === "refusal") {
+      return { error: "Receipt scan was declined by the model", raw: "" };
+    }
+
+    // Extract text from response - structured outputs guarantees valid JSON.
+    // Thinking blocks may precede the text block, so find it by type.
+    const textBlock = response.content.find((block) => block.type === "text");
+    const responseText = textBlock?.type === "text" ? textBlock.text : "";
 
     // Parse the structured response
     const result = JSON.parse(responseText) as ReceiptValidationResponse;
