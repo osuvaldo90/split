@@ -187,7 +187,7 @@ type ReceiptValidationResponse =
 /**
  * Parse a receipt image using Claude Vision API.
  * Takes a storageId from Convex file storage and returns structured receipt data.
- * Uses structured outputs beta for guaranteed JSON responses and image validation.
+ * Uses structured outputs for guaranteed JSON responses and image validation.
  */
 export const parseReceipt = action({
   args: { storageId: v.id("_storage") },
@@ -214,13 +214,12 @@ export const parseReceipt = action({
       apiKey: process.env.ANTHROPIC_API_KEY,
     });
 
-    // Call Claude Vision API with structured outputs beta
-    const response = await anthropic.beta.messages.create({
+    // Call Claude Vision API with structured outputs
+    const response = await anthropic.messages.create({
       model: "claude-sonnet-5-5",
       // Sonnet 5.5 thinks adaptively by default; thinking tokens count toward
       // max_tokens, so leave headroom for both reasoning and the JSON output.
       max_tokens: 16000,
-      betas: ["structured-outputs-2025-11-13"],
       messages: [
         {
           role: "user",
@@ -240,9 +239,11 @@ export const parseReceipt = action({
           ],
         },
       ],
-      output_format: {
-        type: "json_schema",
-        schema: receiptValidationSchema,
+      output_config: {
+        format: {
+          type: "json_schema",
+          schema: receiptValidationSchema,
+        },
       },
     });
 
