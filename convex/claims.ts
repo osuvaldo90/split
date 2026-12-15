@@ -1,5 +1,5 @@
-import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { query, mutation } from "./functions";
+import { ConvexError, v } from "convex/values";
 
 // List all claims in a session (with item and participant details)
 export const listBySession = query({
@@ -47,7 +47,7 @@ export const claim = mutation({
     // Verify participant exists and belongs to this session
     const participant = await ctx.db.get(args.participantId);
     if (!participant || participant.sessionId !== args.sessionId) {
-      throw new Error("Not authorized to claim items in this session");
+      throw new ConvexError("Not authorized to claim items in this session");
     }
 
     // Check if already claimed by this participant
@@ -80,7 +80,7 @@ export const unclaim = mutation({
     // Get the caller's participant record
     const callerParticipant = await ctx.db.get(args.callerParticipantId);
     if (!callerParticipant) {
-      throw new Error("Caller participant not found");
+      throw new ConvexError("Caller participant not found");
     }
 
     // Check authorization: caller is unclaiming self OR caller is host
@@ -88,7 +88,7 @@ export const unclaim = mutation({
     const isHost = callerParticipant.isHost === true;
 
     if (!isUnclaimingSelf && !isHost) {
-      throw new Error("Not authorized to unclaim for this participant");
+      throw new ConvexError("Not authorized to unclaim for this participant");
     }
 
     const claim = await ctx.db
@@ -114,16 +114,16 @@ export const unclaimByHost = mutation({
     // Verify hostParticipantId is actually a host
     const host = await ctx.db.get(args.hostParticipantId);
     if (!host || !host.isHost) {
-      throw new Error("Only host can unclaim for others");
+      throw new ConvexError("Only host can unclaim for others");
     }
 
     // Verify item exists and host's session matches item's session
     const item = await ctx.db.get(args.itemId);
     if (!item) {
-      throw new Error("Item not found");
+      throw new ConvexError("Item not found");
     }
     if (host.sessionId !== item.sessionId) {
-      throw new Error("Host not in this session");
+      throw new ConvexError("Host not in this session");
     }
 
     // Find and delete the claim

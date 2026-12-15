@@ -46,7 +46,15 @@ To run a single test file: `npx vitest run convex/calculations.test.ts`
 
 **Participant verification without auth.** Each participant gets a UUID stored in `localStorage` (keyed by session code via `src/lib/sessionStorage.ts`). Mutations verify this ID against the DB. Host-only actions additionally check `isHost: true`.
 
-**Every table has `sessionId`.** Denormalized for efficient session-scoped queries — all indexes include `sessionId`.
+**Every table has `sessionId`.** Denormalized for efficient session-scoped queries — all indexes include `sessionId`. Exception: the operational error tables (`errorGroups`, `errorEvents`, `errorAlertState`).
+
+**Errors and alerting.** Every failure ends up as a phone alert via ntfy (topic in the `NTFY_ALERT_TOPIC` env var, per deployment):
+
+- Import `query`/`mutation`/`action` (and `internal*`) from `convex/functions.ts`, never `_generated/server`. The wrappers turn unexpected errors into `ConvexError({ kind: "unexpected", message, stack })` so the browser can report them (Convex redacts plain errors in production).
+- Throw deliberate rejections (validation, permissions, "name taken") as `new ConvexError("user-facing message")`. These are shown to the user and never alert. A plain `throw new Error` means a bug and alerts.
+- Frontend: import `useMutation`/`useAction` from `src/lib/convex.ts` (they report failures, then rethrow). Show messages with `getErrorMessage(err, fallback)`. Call `reportError(err)` in any `catch` that swallows a non-Convex error. Render crashes go through `ErrorBoundary`.
+- `convex/errors.ts` groups, counts and throttles (one alert per error group per hour, plus an hourly digest); `convex/crons.ts` runs the daily receipt-model check and the hourly digest.
+- Test alerts: `npx convex run errors:sendTest`. Check the model: `npx convex run actions/modelHealth:check`.
 
 ### Backend (`convex/`)
 

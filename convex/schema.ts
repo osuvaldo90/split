@@ -1,6 +1,21 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
+// Where an error was detected
+export const errorSource = v.union(
+  v.literal("frontend"), // Browser: crashes, failed calls to the backend
+  v.literal("backend"), // Recorded by a backend function itself
+  v.literal("scheduled"), // A scheduled function that failed
+  v.literal("healthcheck"), // Daily model/API key check
+  v.literal("test"), // errors:sendTest
+);
+
+export const alertPriority = v.union(
+  v.literal("low"),
+  v.literal("default"),
+  v.literal("high"),
+);
+
 export default defineSchema({
   // Sessions represent a bill-splitting event
   sessions: defineTable({
@@ -54,4 +69,44 @@ export default defineSchema({
     label: v.string(), // Exact text from receipt (e.g., "Philadelphia Liquor Tax")
     amount: v.number(), // Amount in cents
   }).index("by_session", ["sessionId"]), // List fees in a session
+
+  // --- Operational tables (not session-scoped, so no sessionId) ---
+
+  // One row per distinct error (same source + function + message).
+  // Counts every occurrence; alerting is throttled per group.
+  errorGroups: defineTable({
+    signature: v.string(), // Hash of source + functionName + normalized message
+    source: errorSource,
+    functionName: v.optional(v.string()), // e.g. "participants:join"
+    message: v.string(), // First occurrence's message (truncated)
+    priority: alertPriority,
+    count: v.number(), // Total occurrences, ever
+    unalertedCount: v.number(), // Occurrences since the last alert
+    firstSeenAt: v.number(),
+    lastSeenAt: v.number(),
+    lastAlertedAt: v.optional(v.number()),
+  })
+    .index("by_signature", ["signature"])
+    .index("by_unalerted", ["unalertedCount"]),
+
+  // Individual occurrences with details (capped per hour; counts in
+  // errorGroups are never capped).
+  errorEvents: defineTable({
+    groupId: v.id("errorGroups"),
+    occurredAt: v.number(),
+    message: v.string(),
+    stack: v.optional(v.string()),
+    url: v.optional(v.string()), // Path only, session codes removed
+    userAgent: v.optional(v.string()),
+    requestId: v.optional(v.string()), // Convex request ID, for log lookup
+  }).index("by_group", ["groupId"]),
+
+  // Singleton: hourly counters for rate limits and the scheduled-function
+  // sweep watermark.
+  errorAlertState: defineTable({
+    hourStart: v.number(),
+    alertsThisHour: v.number(),
+    eventsThisHour: v.number(),
+    lastSweepAt: v.number(),
+  }),
 });

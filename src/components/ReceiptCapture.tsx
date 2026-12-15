@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
-import { useMutation } from "convex/react";
+import { useMutation } from "../lib/convex";
+import { reportError } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 
@@ -46,7 +47,7 @@ export default function ReceiptCapture({
       // Notify parent component
       onUpload(storageId);
     } catch (error) {
-      console.error("Receipt upload failed:", error);
+      reportError(error);
     } finally {
       setIsUploading(false);
       // Reset file inputs after upload (success or failure)

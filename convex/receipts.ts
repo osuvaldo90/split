@@ -1,5 +1,5 @@
-import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { mutation, query } from "./functions";
+import { ConvexError, v } from "convex/values";
 
 // Step 1: Generate a short-lived upload URL for receipt images
 export const generateUploadUrl = mutation({
@@ -33,10 +33,10 @@ export const getReceiptUrl = query({
     // Verify the storageId belongs to this session
     const session = await ctx.db.get(args.sessionId);
     if (!session) {
-      throw new Error("Session not found");
+      throw new ConvexError("Session not found");
     }
     if (session.receiptImageId !== args.storageId) {
-      throw new Error("Receipt image not found for this session");
+      throw new ConvexError("Receipt image not found for this session");
     }
     return await ctx.storage.getUrl(args.storageId);
   },

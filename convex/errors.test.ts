@@ -1,0 +1,197 @@
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConvexError } from "convex/values";
+import schema from "./schema";
+import { api, internal } from "./_generated/api";
+import { toUnexpectedConvexError } from "./functions";
+import {
+  HOUR_MS,
+  MAX_IMMEDIATE_ALERTS_PER_HOUR,
+  normalizeMessage,
+  redactSessionCodes,
+} from "./errors";
+
+type T = ReturnType<typeof convexTest>;
+
+async function scheduledAlerts(t: T) {
+  const fns = await t.run((ctx) =>
+    ctx.db.system.query("_scheduled_functions").collect(),
+  );
+  return fns.filter((f) => f.name.startsWith("alerts"));
+}
+
+async function groups(t: T) {
+  return t.run((ctx) => ctx.db.query("errorGroups").collect());
+}
+
+function report(t: T, message: string, extra: Record<string, string> = {}) {
+  return t.mutation(api.errors.report, {
+    source: "frontend",
+    functionName: "items:add",
+    message,
+    ...extra,
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-15T12:00:00Z"));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("function wrappers", () => {
+  it("turns unexpected errors into readable ConvexErrors", () => {
+    const converted = toUnexpectedConvexError(new TypeError("x is undefined"));
+    expect(converted).toBeInstanceOf(ConvexError);
+    expect(converted.data.kind).toBe("unexpected");
+    expect(converted.data.message).toBe("x is undefined");
+    expect(converted.data.stack).toContain("TypeError");
+  });
+
+  it("passes expected rejections through as ConvexError with a string", async () => {
+    const t = convexTest(schema);
+    const { sessionId } = await t.mutation(api.sessions.create, {
+      hostName: "Host",
+    });
+    await t.mutation(api.participants.join, { sessionId, name: "Sam" });
+
+    const error = await t
+      .mutation(api.participants.join, { sessionId, name: "sam" })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(ConvexError);
+    expect(error.data).toMatch(/That name is already taken/);
+  });
+});
+
+describe("errors:report", () => {
+  it("records the error and sends one alert", async () => {
+    const t = convexTest(schema);
+    await report(t, "Cannot read properties of undefined", {
+      url: "https://split.example/bill/ABC123/items?x=1",
+      stack: "at render (https://split.example/bill/ABC123/items)",
+    });
+
+    const [group] = await groups(t);
+    expect(group.count).toBe(1);
+    expect(group.functionName).toBe("items:add");
+
+    const events = await t.run((ctx) => ctx.db.query("errorEvents").collect());
+    expect(events).toHaveLength(1);
+    // Session codes are the only access control; they must not be stored.
+    expect(events[0].url).toBe("/bill/:code/items");
+    expect(events[0].stack).not.toContain("ABC123");
+
+    const alerts = await scheduledAlerts(t);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].args[0].title).toBe("Error in items:add");
+    expect(alerts[0].args[0].body).toContain("Cannot read properties");
+  });
+
+  it("groups repeats and throttles their alerts for an hour", async () => {
+    const t = convexTest(schema);
+    await report(t, "Server Error [Request ID: aaa111]");
+    await report(t, "Server Error [Request ID: bbb222]");
+    await report(t, "Server Error [Request ID: ccc333]");
+
+    const all = await groups(t);
+    expect(all).toHaveLength(1);
+    expect(all[0].count).toBe(3);
+    expect(all[0].unalertedCount).toBe(2);
+    expect(await scheduledAlerts(t)).toHaveLength(1);
+
+    // After the cooldown the next occurrence alerts again.
+    vi.setSystemTime(Date.now() + HOUR_MS);
+    await report(t, "Server Error [Request ID: ddd444]");
+    expect(await scheduledAlerts(t)).toHaveLength(2);
+  });
+
+  it("stores the Convex request ID for log lookup", async () => {
+    const t = convexTest(schema);
+    await report(
+      t,
+      "[CONVEX M(items:add)] [Request ID: 9a90ceedf7942691] Server Error",
+    );
+    const [event] = await t.run((ctx) => ctx.db.query("errorEvents").collect());
+    expect(event.requestId).toBe("9a90ceedf7942691");
+  });
+
+  it("caps immediate alerts per hour", async () => {
+    const t = convexTest(schema);
+    for (let i = 0; i <= MAX_IMMEDIATE_ALERTS_PER_HOUR; i++) {
+      await t.mutation(api.errors.report, {
+        source: "frontend",
+        functionName: `fn${String.fromCharCode(97 + i)}`,
+        message: "boom",
+      });
+    }
+    expect(await scheduledAlerts(t)).toHaveLength(
+      MAX_IMMEDIATE_ALERTS_PER_HOUR,
+    );
+    const unalerted = (await groups(t)).filter((g) => g.unalertedCount > 0);
+    expect(unalerted).toHaveLength(1);
+  });
+});
+
+describe("hourly digest", () => {
+  it("sends one digest of throttled repeats and resets them", async () => {
+    const t = convexTest(schema);
+    await report(t, "boom");
+    await report(t, "boom");
+    await report(t, "boom");
+
+    await t.mutation(internal.errors.hourly, {});
+    const alerts = await scheduledAlerts(t);
+    expect(alerts).toHaveLength(2);
+    expect(alerts[1].args[0].title).toBe("2 more errors in the last hour");
+    expect(alerts[1].args[0].body).toContain("2x items:add: boom");
+    expect((await groups(t))[0].unalertedCount).toBe(0);
+
+    // Nothing new: no digest.
+    await t.mutation(internal.errors.hourly, {});
+    expect(await scheduledAlerts(t)).toHaveLength(2);
+  });
+});
+
+describe("health check and test alerts", () => {
+  it("health check failures alert at high priority", async () => {
+    const t = convexTest(schema);
+    await t.mutation(internal.errors.record, {
+      source: "healthcheck",
+      functionName: "receipt model check",
+      message: "Model claude-x not found",
+    });
+    const [alert] = await scheduledAlerts(t);
+    expect(alert.args[0].priority).toBe("high");
+    expect(alert.args[0].title).toBe(
+      "Health check failed: receipt model check",
+    );
+  });
+
+  it("every sendTest run alerts, even within the cooldown", async () => {
+    const t = convexTest(schema);
+    await t.mutation(internal.errors.sendTest, {});
+    vi.setSystemTime(Date.now() + 1000);
+    await t.mutation(internal.errors.sendTest, {});
+    expect(await scheduledAlerts(t)).toHaveLength(2);
+  });
+});
+
+describe("message helpers", () => {
+  it("normalizes IDs and numbers so repeats group together", () => {
+    expect(
+      normalizeMessage("Item jh783wxjydf5p1pdmrxj28dye18m4trw missing"),
+    ).toBe(normalizeMessage("Item kg274y9fxeqbm4q08chdw061ns8m4h6t missing"));
+    expect(normalizeMessage("404 req_011Ci2c4pD5mVp2 not found")).toBe(
+      normalizeMessage("404 req_011Ci2c6mo2h2RVz not found"),
+    );
+  });
+
+  it("redacts session codes", () => {
+    expect(redactSessionCodes("GET /bill/F2W5LE/summary")).toBe(
+      "GET /bill/:code/summary",
+    );
+  });
+});

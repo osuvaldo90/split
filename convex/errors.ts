@@ -1,0 +1,345 @@
+// convex/errors.ts
+// Error recording, grouping and alert throttling.
+//
+// Every failure (frontend crash, failed backend call, failed scheduled
+// function, failed health check) ends up in recordError(), which:
+//   1. groups it with identical errors and counts it (counts are never capped)
+//   2. stores the occurrence's details (capped per hour)
+//   3. sends a phone alert right away for the first occurrence of a group in
+//      an hour, and rolls later ones into one hourly digest.
+
+import { v, type Infer } from "convex/values";
+import { internalMutation, mutation } from "./functions";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { alertPriority, errorSource } from "./schema";
+
+export const HOUR_MS = 60 * 60 * 1000;
+// A group alerts at most once per cooldown; repeats go into the digest.
+export const ALERT_COOLDOWN_MS = HOUR_MS;
+// Caps that keep a flood (or someone abusing errors:report) from paging you
+// endlessly or filling the database.
+export const MAX_IMMEDIATE_ALERTS_PER_HOUR = 20;
+export const MAX_EVENTS_PER_HOUR = 500;
+const DIGEST_MAX_LINES = 10;
+
+const MAX_MESSAGE = 1000;
+const MAX_STACK = 4000;
+const MAX_SHORT = 300;
+
+type Source = Infer<typeof errorSource>;
+type Priority = Infer<typeof alertPriority>;
+
+export type ErrorInput = {
+  source: Source;
+  functionName?: string;
+  message: string;
+  stack?: string;
+  url?: string;
+  userAgent?: string;
+  priority?: Priority;
+};
+
+const PRIORITY_RANK: Record<Priority, number> = { low: 0, default: 1, high: 2 };
+
+/** Remove share codes (the app's only access control) from URLs and text. */
+export function redactSessionCodes(text: string): string {
+  return text.replace(/\/bill\/[A-Za-z0-9]+/g, "/bill/:code");
+}
+
+/** Keep the path only (no origin, query or hash) with codes removed. */
+function cleanUrl(url: string): string {
+  let path = url;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    path = url.split(/[?#]/)[0];
+  }
+  return redactSessionCodes(path).slice(0, MAX_SHORT);
+}
+
+export function extractRequestId(message: string): string | undefined {
+  return message.match(/\[Request ID: ([^\]\s]+)\]/)?.[1];
+}
+
+/** Collapse the parts of a message that differ between occurrences. */
+export function normalizeMessage(message: string): string {
+  return message
+    .replace(/\[Request ID: [^\]]+\]/g, "")
+    .replace(/req_[A-Za-z0-9]+/g, "<request>") // Anthropic request IDs
+    .replace(/\b[a-z0-9]{32}\b/g, "<id>") // Convex document IDs
+    .replace(/\d+/g, "<n>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_SHORT);
+}
+
+function deploymentName(): string {
+  const url = process.env.CONVEX_CLOUD_URL ?? "";
+  return url.match(/^https?:\/\/([^.]+)/)?.[1] ?? "unknown deployment";
+}
+
+async function getState(ctx: MutationCtx, now: number) {
+  let state = await ctx.db.query("errorAlertState").first();
+  if (!state) {
+    const id = await ctx.db.insert("errorAlertState", {
+      hourStart: now,
+      alertsThisHour: 0,
+      eventsThisHour: 0,
+      lastSweepAt: now,
+    });
+    state = (await ctx.db.get(id))!;
+  }
+  if (now - state.hourStart >= HOUR_MS) {
+    await ctx.db.patch(state._id, {
+      hourStart: now,
+      alertsThisHour: 0,
+      eventsThisHour: 0,
+    });
+    state = { ...state, hourStart: now, alertsThisHour: 0, eventsThisHour: 0 };
+  }
+  return state;
+}
+
+function describe(group: Doc<"errorGroups">): string {
+  return group.functionName ?? group.source;
+}
+
+export async function recordError(
+  ctx: MutationCtx,
+  input: ErrorInput,
+): Promise<Id<"errorGroups">> {
+  const now = Date.now();
+  const message =
+    redactSessionCodes(input.message || "Unknown error").slice(
+      0,
+      MAX_MESSAGE,
+    ) || "Unknown error";
+  const functionName = input.functionName?.slice(0, MAX_SHORT);
+  const priority: Priority =
+    input.priority ?? (input.source === "healthcheck" ? "high" : "default");
+  const state = await getState(ctx, now);
+
+  // Test alerts are always new so each run of errors:sendTest alerts.
+  let signature = [
+    input.source,
+    functionName ?? "",
+    normalizeMessage(message),
+  ].join("|");
+  if (input.source === "test") signature += `|${now}`;
+
+  let group = await ctx.db
+    .query("errorGroups")
+    .withIndex("by_signature", (q) => q.eq("signature", signature))
+    .unique();
+
+  // Over the hourly cap, unknown errors are counted in one overflow group so
+  // a flood of distinct reports can't grow the table without bound.
+  if (!group && state.eventsThisHour >= MAX_EVENTS_PER_HOUR) {
+    signature = "overflow";
+    group = await ctx.db
+      .query("errorGroups")
+      .withIndex("by_signature", (q) => q.eq("signature", signature))
+      .unique();
+  }
+
+  let groupId: Id<"errorGroups">;
+  if (group) {
+    groupId = group._id;
+    await ctx.db.patch(groupId, {
+      count: group.count + 1,
+      lastSeenAt: now,
+      priority:
+        PRIORITY_RANK[priority] > PRIORITY_RANK[group.priority]
+          ? priority
+          : group.priority,
+    });
+  } else {
+    const isOverflow = signature === "overflow";
+    groupId = await ctx.db.insert("errorGroups", {
+      signature,
+      source: input.source,
+      functionName: isOverflow ? undefined : functionName,
+      message: isOverflow
+        ? "Error reports over the hourly limit (details not stored)"
+        : message,
+      priority,
+      count: 1,
+      unalertedCount: 0,
+      firstSeenAt: now,
+      lastSeenAt: now,
+    });
+  }
+
+  if (state.eventsThisHour < MAX_EVENTS_PER_HOUR) {
+    await ctx.db.insert("errorEvents", {
+      groupId,
+      occurredAt: now,
+      message,
+      stack: input.stack
+        ? redactSessionCodes(input.stack).slice(0, MAX_STACK)
+        : undefined,
+      url: input.url ? cleanUrl(input.url) : undefined,
+      userAgent: input.userAgent?.slice(0, MAX_SHORT),
+      requestId: extractRequestId(input.message),
+    });
+  }
+
+  // Alert now, or leave it for the hourly digest.
+  const current = (await ctx.db.get(groupId))!;
+  const cooledDown =
+    current.lastAlertedAt === undefined ||
+    now - current.lastAlertedAt >= ALERT_COOLDOWN_MS;
+  const underCap = state.alertsThisHour < MAX_IMMEDIATE_ALERTS_PER_HOUR;
+  if (cooledDown && underCap) {
+    await ctx.db.patch(groupId, { lastAlertedAt: now, unalertedCount: 0 });
+    await ctx.scheduler.runAfter(0, internal.alerts.send, {
+      title:
+        input.source === "test"
+          ? "Test alert"
+          : input.source === "healthcheck"
+            ? `Health check failed: ${describe(current)}`
+            : `Error in ${describe(current)}`,
+      body: [
+        current.message,
+        "",
+        `Source: ${current.source}`,
+        `Seen ${current.count} time${current.count === 1 ? "" : "s"} since ${new Date(current.firstSeenAt).toISOString()}`,
+        `Deployment: ${deploymentName()}`,
+        `Error group: ${groupId}`,
+      ].join("\n"),
+      priority: current.priority,
+    });
+  } else {
+    await ctx.db.patch(groupId, {
+      unalertedCount: current.unalertedCount + 1,
+    });
+  }
+  await ctx.db.patch(state._id, {
+    eventsThisHour: state.eventsThisHour + 1,
+    alertsThisHour: state.alertsThisHour + (cooledDown && underCap ? 1 : 0),
+  });
+
+  return groupId;
+}
+
+/**
+ * Called by the browser for crashes and failed backend calls. Public because
+ * the app has no login; recordError's caps limit abuse.
+ */
+export const report = mutation({
+  args: {
+    source: v.literal("frontend"),
+    functionName: v.optional(v.string()),
+    message: v.string(),
+    stack: v.optional(v.string()),
+    url: v.optional(v.string()),
+    userAgent: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    await recordError(ctx, args);
+    return null;
+  },
+});
+
+/** For backend code (actions, health checks) to record a failure. */
+export const record = internalMutation({
+  args: {
+    source: errorSource,
+    functionName: v.optional(v.string()),
+    message: v.string(),
+    stack: v.optional(v.string()),
+    priority: v.optional(alertPriority),
+  },
+  handler: async (ctx, args) => {
+    await recordError(ctx, args);
+    return null;
+  },
+});
+
+/**
+ * Send a test alert through the whole pipeline (record → alert → ntfy):
+ *   npx convex run errors:sendTest
+ */
+export const sendTest = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const groupId = await recordError(ctx, {
+      source: "test",
+      functionName: "errors:sendTest",
+      message: `Test alert from ${deploymentName()}. If you can read this on your phone, alerts work.`,
+    });
+    return { groupId, topicConfigured: !!process.env.NTFY_ALERT_TOPIC };
+  },
+});
+
+/**
+ * Hourly (crons.ts):
+ *  - records scheduled functions that failed since the last run
+ *  - sends one digest of errors that were throttled since their last alert
+ */
+export const hourly = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const state = await getState(ctx, now);
+
+    // 1. Failed scheduled functions. Failures of alerts:send itself are
+    //    skipped so a broken ntfy can't alert about itself in a loop.
+    const recent = await ctx.db.system
+      .query("_scheduled_functions")
+      .order("desc")
+      .take(1000);
+    for (const fn of recent) {
+      if (
+        fn.state.kind === "failed" &&
+        fn.completedTime !== undefined &&
+        fn.completedTime > state.lastSweepAt &&
+        fn.completedTime <= now &&
+        !fn.name.startsWith("alerts")
+      ) {
+        await recordError(ctx, {
+          source: "scheduled",
+          functionName: fn.name,
+          message: fn.state.error,
+        });
+      }
+    }
+    await ctx.db.patch(state._id, { lastSweepAt: now });
+
+    // 2. Digest of throttled repeats.
+    const pending = await ctx.db
+      .query("errorGroups")
+      .withIndex("by_unalerted", (q) => q.gt("unalertedCount", 0))
+      .take(500);
+    if (pending.length === 0) return null;
+
+    pending.sort((a, b) => b.unalertedCount - a.unalertedCount);
+    const total = pending.reduce((sum, g) => sum + g.unalertedCount, 0);
+    const lines = pending
+      .slice(0, DIGEST_MAX_LINES)
+      .map(
+        (g) =>
+          `${g.unalertedCount}x ${describe(g)}: ${g.message.slice(0, 120)}`,
+      );
+    if (pending.length > DIGEST_MAX_LINES) {
+      lines.push(
+        `...and ${pending.length - DIGEST_MAX_LINES} more error types`,
+      );
+    }
+    const priority = pending.reduce<Priority>(
+      (p, g) => (PRIORITY_RANK[g.priority] > PRIORITY_RANK[p] ? g.priority : p),
+      "low",
+    );
+    for (const g of pending) {
+      await ctx.db.patch(g._id, { unalertedCount: 0, lastAlertedAt: now });
+    }
+    await ctx.scheduler.runAfter(0, internal.alerts.send, {
+      title: `${total} more error${total === 1 ? "" : "s"} in the last hour`,
+      body: [...lines, "", `Deployment: ${deploymentName()}`].join("\n"),
+      priority,
+    });
+    return null;
+  },
+});

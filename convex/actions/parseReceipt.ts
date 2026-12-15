@@ -1,8 +1,10 @@
 "use node";
 
-import { action } from "../_generated/server";
+import { action } from "../functions";
 import { v } from "convex/values";
 import Anthropic from "@anthropic-ai/sdk";
+import { internal } from "../_generated/api";
+import { RECEIPT_MODEL } from "../model";
 
 const RECEIPT_VALIDATION_PROMPT = `Analyze this image and determine if it is a receipt (a purchase record from a store, restaurant, or service).
 
@@ -216,7 +218,7 @@ export const parseReceipt = action({
 
     // Call Claude Vision API with structured outputs
     const response = await anthropic.messages.create({
-      model: "claude-sonnet-5-5",
+      model: RECEIPT_MODEL,
       // Sonnet 5.5 thinks adaptively by default; thinking tokens count toward
       // max_tokens, so leave headroom for both reasoning and the JSON output.
       max_tokens: 16000,
@@ -249,6 +251,13 @@ export const parseReceipt = action({
 
     // Safety classifiers can decline a request (HTTP 200, no JSON body)
     if (response.stop_reason === "refusal") {
+      // Usually the photo, not the code, so this alerts at low priority.
+      await ctx.runMutation(internal.errors.record, {
+        source: "backend",
+        functionName: "actions/parseReceipt:parseReceipt",
+        message: "Receipt scan was declined by the model (refusal)",
+        priority: "low",
+      });
       return { error: "Receipt scan was declined by the model", raw: "" };
     }
 

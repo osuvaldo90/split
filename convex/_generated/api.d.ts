@@ -8,11 +8,17 @@
  * @module
  */
 
+import type * as actions_modelHealth from "../actions/modelHealth.js";
 import type * as actions_parseReceipt from "../actions/parseReceipt.js";
+import type * as alerts from "../alerts.js";
 import type * as calculations from "../calculations.js";
 import type * as claims from "../claims.js";
+import type * as crons from "../crons.js";
+import type * as errors from "../errors.js";
 import type * as fees from "../fees.js";
+import type * as functions from "../functions.js";
 import type * as items from "../items.js";
+import type * as model from "../model.js";
 import type * as participants from "../participants.js";
 import type * as receipts from "../receipts.js";
 import type * as sessions from "../sessions.js";
@@ -26,11 +32,17 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "actions/modelHealth": typeof actions_modelHealth;
   "actions/parseReceipt": typeof actions_parseReceipt;
+  alerts: typeof alerts;
   calculations: typeof calculations;
   claims: typeof claims;
+  crons: typeof crons;
+  errors: typeof errors;
   fees: typeof fees;
+  functions: typeof functions;
   items: typeof items;
+  model: typeof model;
   participants: typeof participants;
   receipts: typeof receipts;
   sessions: typeof sessions;

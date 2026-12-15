@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useOutletContext } from "react-router";
-import { useAction, useMutation } from "convex/react";
+import { useAction, useMutation } from "../lib/convex";
+import { getErrorMessage, reportError } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture from "../components/ReceiptCapture";
@@ -163,10 +164,13 @@ export default function Items() {
       // Reset to idle - items are now visible via real-time query
       setReceiptState({ step: "idle" });
     } catch (error) {
+      reportError(error);
       setReceiptState({
         step: "error",
-        message:
-          error instanceof Error ? error.message : "Unknown error occurred",
+        message: getErrorMessage(
+          error,
+          "Something went wrong while scanning the receipt. Please try again.",
+        ),
       });
     }
   }

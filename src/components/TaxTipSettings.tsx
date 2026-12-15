@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useMutation } from "convex/react";
+import { useMutation } from "../lib/convex";
 import { useOutletContext } from "react-router";
 import { api } from "../../convex/_generated/api";
 import { calculateTipShare } from "../../convex/calculations";
