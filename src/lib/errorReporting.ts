@@ -34,18 +34,18 @@ export function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 function describeError(error: unknown): { message: string; stack?: string } {
-  // Unexpected backend errors arrive as ConvexError({ kind: "unexpected" })
-  // carrying the original message and server-side stack.
+  // Unexpected query/mutation errors arrive as
+  // ConvexError({ kind: "unexpected", message }); the server stack stays in
+  // the Convex logs.
   if (
     error instanceof ConvexError &&
     typeof error.data === "object" &&
     error.data !== null &&
     "message" in error.data
   ) {
-    const data = error.data as { message: string; stack?: string };
+    const data = error.data as { message: string };
     return {
       message: `${String(data.message)}${requestIdSuffix(error.message)}`,
-      stack: data.stack,
     };
   }
   if (error instanceof Error) {
@@ -60,11 +60,21 @@ function requestIdSuffix(message: string): string {
   return id ? ` ${id}` : "";
 }
 
+// Action failures are recorded on the server, which marks them reported.
+function alreadyReportedByServer(error: unknown): boolean {
+  return (
+    error instanceof ConvexError &&
+    typeof error.data === "object" &&
+    error.data !== null &&
+    (error.data as { reported?: boolean }).reported === true
+  );
+}
+
 export function reportError(
   error: unknown,
   context: { functionName?: string; componentStack?: string } = {},
 ): void {
-  if (isExpectedError(error)) return;
+  if (isExpectedError(error) || alreadyReportedByServer(error)) return;
   if (typeof error === "object" && error !== null) {
     if (reportedErrors.has(error)) return;
     reportedErrors.add(error);

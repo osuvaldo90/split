@@ -4,9 +4,15 @@
 //
 // Convex redacts the message of any non-ConvexError thrown in production, so
 // the browser would only see "Server Error". These wrappers catch anything
-// that is not a ConvexError and rethrow it as
-//   ConvexError({ kind: "unexpected", message, stack })
-// so the client can report it to errors:report with useful details.
+// that is not a ConvexError and:
+//  - queries and mutations: rethrow it as
+//      ConvexError({ kind: "unexpected", message })
+//    so the browser can report it to errors:report. A failing mutation can't
+//    record the error itself (its writes, including any record, roll back).
+//    The stack is not sent to the browser; it stays in the Convex logs.
+//  - actions: record it on the server (errors:record) with the full message
+//    and stack, then rethrow ConvexError({ kind: "unexpected", reported: true })
+//    with no details, since action errors often carry upstream API text.
 // Expected rejections (validation, permissions, "name taken") are thrown as
 // ConvexError by the handlers and pass through untouched.
 //
@@ -14,6 +20,8 @@
 // rolled back exactly as before.
 //
 // Always import query/mutation/action from this file, not _generated/server.
+// Exception: alerts.ts uses the raw internalAction so a failing alert can't
+// record an error that sends another alert.
 
 import {
   query as rawQuery,
@@ -24,6 +32,7 @@ import {
   internalAction as rawInternalAction,
 } from "./_generated/server";
 import { ConvexError } from "convex/values";
+import { internal } from "./_generated/api";
 
 export const MAX_ERROR_MESSAGE_LENGTH = 1000;
 export const MAX_ERROR_STACK_LENGTH = 4000;
@@ -31,7 +40,7 @@ export const MAX_ERROR_STACK_LENGTH = 4000;
 export type UnexpectedErrorData = {
   kind: "unexpected";
   message: string;
-  stack?: string;
+  reported?: boolean;
 };
 
 /** Convert a non-ConvexError into a ConvexError the client can read. */
@@ -40,16 +49,26 @@ export function toUnexpectedConvexError(
 ): ConvexError<UnexpectedErrorData> {
   const message =
     error instanceof Error ? error.message : String(error ?? "Unknown error");
-  const stack = error instanceof Error ? error.stack : undefined;
-  const data: UnexpectedErrorData = {
+  return new ConvexError({
     kind: "unexpected",
     message: message.slice(0, MAX_ERROR_MESSAGE_LENGTH),
-  };
-  if (stack) data.stack = stack.slice(0, MAX_ERROR_STACK_LENGTH);
-  return new ConvexError(data);
+  });
+}
+
+/** The convex/ module a stack trace points at, e.g. "actions/parseReceipt". */
+export function moduleFromStack(stack: string | undefined): string | undefined {
+  for (const match of (stack ?? "").matchAll(/convex\/([\w/]+)\.[jt]s/g)) {
+    if (match[1] !== "functions" && !match[1].startsWith("_generated")) {
+      return match[1];
+    }
+  }
+  return undefined;
 }
 
 type Handler = (ctx: unknown, ...args: unknown[]) => unknown;
+type ActionCtx = {
+  runMutation: (ref: typeof internal.errors.record, args: object) => unknown;
+};
 
 function wrapHandler(handler: Handler): Handler {
   return async (ctx, ...args) => {
@@ -57,28 +76,65 @@ function wrapHandler(handler: Handler): Handler {
       return await handler(ctx, ...args);
     } catch (error) {
       if (error instanceof ConvexError) throw error;
+      console.error(error); // Full details, including the stack, in the logs
       throw toUnexpectedConvexError(error);
     }
   };
 }
 
-// A function definition is either a bare handler or { args, returns, handler }.
-function wrapDefinition(definition: unknown): unknown {
-  if (typeof definition === "function") {
-    return wrapHandler(definition as Handler);
-  }
-  const def = definition as { handler: Handler };
-  return { ...def, handler: wrapHandler(def.handler) };
+function wrapActionHandler(handler: Handler): Handler {
+  return async (ctx, ...args) => {
+    try {
+      return await handler(ctx, ...args);
+    } catch (error) {
+      if (error instanceof ConvexError) throw error;
+      console.error(error);
+      const stack = error instanceof Error ? error.stack : undefined;
+      try {
+        await (ctx as ActionCtx).runMutation(internal.errors.record, {
+          source: "backend",
+          functionName: moduleFromStack(stack),
+          message: (error instanceof Error
+            ? error.message
+            : String(error)
+          ).slice(0, MAX_ERROR_MESSAGE_LENGTH),
+          stack: stack?.slice(0, MAX_ERROR_STACK_LENGTH),
+        });
+      } catch (recordError) {
+        console.error("Could not record error:", recordError);
+      }
+      const data: UnexpectedErrorData = {
+        kind: "unexpected",
+        message: "Internal error",
+        reported: true,
+      };
+      throw new ConvexError(data);
+    }
+  };
 }
 
-function wrapBuilder<B>(builder: B): B {
+// A function definition is either a bare handler or { args, returns, handler }.
+function wrapDefinition(
+  definition: unknown,
+  wrap: (handler: Handler) => Handler,
+): unknown {
+  if (typeof definition === "function") {
+    return wrap(definition as Handler);
+  }
+  const def = definition as { handler: Handler };
+  return { ...def, handler: wrap(def.handler) };
+}
+
+function wrapBuilder<B>(builder: B, wrap = wrapHandler): B {
   return ((definition: unknown) =>
-    (builder as (d: unknown) => unknown)(wrapDefinition(definition))) as B;
+    (builder as (d: unknown) => unknown)(
+      wrapDefinition(definition, wrap),
+    )) as B;
 }
 
 export const query = wrapBuilder(rawQuery);
 export const mutation = wrapBuilder(rawMutation);
-export const action = wrapBuilder(rawAction);
+export const action = wrapBuilder(rawAction, wrapActionHandler);
 export const internalQuery = wrapBuilder(rawInternalQuery);
 export const internalMutation = wrapBuilder(rawInternalMutation);
-export const internalAction = wrapBuilder(rawInternalAction);
+export const internalAction = wrapBuilder(rawInternalAction, wrapActionHandler);

@@ -87,7 +87,8 @@ export default defineSchema({
     lastAlertedAt: v.optional(v.number()),
   })
     .index("by_signature", ["signature"])
-    .index("by_unalerted", ["unalertedCount"]),
+    .index("by_unalerted", ["unalertedCount"])
+    .index("by_lastSeenAt", ["lastSeenAt"]),
 
   // Individual occurrences with details (capped per hour; counts in
   // errorGroups are never capped).
@@ -101,12 +102,15 @@ export default defineSchema({
     requestId: v.optional(v.string()), // Convex request ID, for log lookup
   }).index("by_group", ["groupId"]),
 
-  // Singleton: hourly counters for rate limits and the scheduled-function
+  // Singleton: hourly counters for rate limits (separate budgets for
+  // browser reports and backend-detected errors) and the scheduled-function
   // sweep watermark.
   errorAlertState: defineTable({
     hourStart: v.number(),
-    alertsThisHour: v.number(),
-    eventsThisHour: v.number(),
+    browserAlertsThisHour: v.number(),
+    browserEventsThisHour: v.number(),
+    serverAlertsThisHour: v.number(),
+    serverEventsThisHour: v.number(),
     lastSweepAt: v.number(),
   }),
 });

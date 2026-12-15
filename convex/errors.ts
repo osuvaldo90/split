@@ -18,10 +18,17 @@ import { alertPriority, errorSource } from "./schema";
 export const HOUR_MS = 60 * 60 * 1000;
 // A group alerts at most once per cooldown; repeats go into the digest.
 export const ALERT_COOLDOWN_MS = HOUR_MS;
-// Caps that keep a flood (or someone abusing errors:report) from paging you
-// endlessly or filling the database.
-export const MAX_IMMEDIATE_ALERTS_PER_HOUR = 20;
-export const MAX_EVENTS_PER_HOUR = 500;
+// Hourly caps. Browser reports (errors:report is public, since the app has no
+// login) get their own budget, so a flood of them can't use up the budget of
+// failures the backend detects itself (health checks, scheduled functions).
+export const MAX_BROWSER_ALERTS_PER_HOUR = 10;
+export const MAX_BROWSER_EVENTS_PER_HOUR = 500;
+export const MAX_SERVER_ALERTS_PER_HOUR = 20;
+export const MAX_SERVER_EVENTS_PER_HOUR = 500;
+// Retention, enforced by the hourly job.
+export const EVENT_RETENTION_MS = 30 * 24 * HOUR_MS;
+export const GROUP_RETENTION_MS = 90 * 24 * HOUR_MS;
+const CLEANUP_BATCH = 1000; // More than the hourly event caps combined
 const DIGEST_MAX_LINES = 10;
 
 const MAX_MESSAGE = 1000;
@@ -80,27 +87,34 @@ function deploymentName(): string {
   return url.match(/^https?:\/\/([^.]+)/)?.[1] ?? "unknown deployment";
 }
 
+const ZERO_COUNTERS = {
+  browserAlertsThisHour: 0,
+  browserEventsThisHour: 0,
+  serverAlertsThisHour: 0,
+  serverEventsThisHour: 0,
+};
+
 async function getState(ctx: MutationCtx, now: number) {
   let state = await ctx.db.query("errorAlertState").first();
   if (!state) {
     const id = await ctx.db.insert("errorAlertState", {
       hourStart: now,
-      alertsThisHour: 0,
-      eventsThisHour: 0,
+      ...ZERO_COUNTERS,
       lastSweepAt: now,
     });
     state = (await ctx.db.get(id))!;
   }
   if (now - state.hourStart >= HOUR_MS) {
-    await ctx.db.patch(state._id, {
-      hourStart: now,
-      alertsThisHour: 0,
-      eventsThisHour: 0,
-    });
-    state = { ...state, hourStart: now, alertsThisHour: 0, eventsThisHour: 0 };
+    await ctx.db.patch(state._id, { hourStart: now, ...ZERO_COUNTERS });
+    state = { ...state, hourStart: now, ...ZERO_COUNTERS };
   }
   return state;
 }
+
+// Function names as getFunctionName() formats them, e.g. "items:add" or
+// "actions/parseReceipt:parseReceipt". Anything else from a browser is dropped
+// so the alert title can't carry arbitrary text.
+const FUNCTION_NAME = /^[A-Za-z0-9_/]{1,80}:[A-Za-z0-9_]{1,80}$/;
 
 function describe(group: Doc<"errorGroups">): string {
   return group.functionName ?? group.source;
@@ -116,10 +130,26 @@ export async function recordError(
       0,
       MAX_MESSAGE,
     ) || "Unknown error";
-  const functionName = input.functionName?.slice(0, MAX_SHORT);
+  const fromBrowser = input.source === "frontend";
+  const functionName =
+    fromBrowser && input.functionName && !FUNCTION_NAME.test(input.functionName)
+      ? undefined
+      : input.functionName?.slice(0, MAX_SHORT);
   const priority: Priority =
     input.priority ?? (input.source === "healthcheck" ? "high" : "default");
   const state = await getState(ctx, now);
+  const eventsThisHour = fromBrowser
+    ? state.browserEventsThisHour
+    : state.serverEventsThisHour;
+  const eventCap = fromBrowser
+    ? MAX_BROWSER_EVENTS_PER_HOUR
+    : MAX_SERVER_EVENTS_PER_HOUR;
+  const alertsThisHour = fromBrowser
+    ? state.browserAlertsThisHour
+    : state.serverAlertsThisHour;
+  const alertCap = fromBrowser
+    ? MAX_BROWSER_ALERTS_PER_HOUR
+    : MAX_SERVER_ALERTS_PER_HOUR;
 
   // Test alerts are always new so each run of errors:sendTest alerts.
   let signature = [
@@ -134,9 +164,10 @@ export async function recordError(
     .withIndex("by_signature", (q) => q.eq("signature", signature))
     .unique();
 
-  // Over the hourly cap, unknown errors are counted in one overflow group so
-  // a flood of distinct reports can't grow the table without bound.
-  if (!group && state.eventsThisHour >= MAX_EVENTS_PER_HOUR) {
+  // Over the hourly cap, new kinds of browser-reported errors are counted in
+  // one overflow group so a flood of distinct reports can't grow the table
+  // without bound. Errors the backend detects always keep their own group.
+  if (!group && fromBrowser && eventsThisHour >= eventCap) {
     signature = "overflow";
     group = await ctx.db
       .query("errorGroups")
@@ -172,7 +203,7 @@ export async function recordError(
     });
   }
 
-  if (state.eventsThisHour < MAX_EVENTS_PER_HOUR) {
+  if (eventsThisHour < eventCap) {
     await ctx.db.insert("errorEvents", {
       groupId,
       occurredAt: now,
@@ -191,8 +222,9 @@ export async function recordError(
   const cooledDown =
     current.lastAlertedAt === undefined ||
     now - current.lastAlertedAt >= ALERT_COOLDOWN_MS;
-  const underCap = state.alertsThisHour < MAX_IMMEDIATE_ALERTS_PER_HOUR;
-  if (cooledDown && underCap) {
+  const underCap = alertsThisHour < alertCap;
+  const alertNow = cooledDown && underCap;
+  if (alertNow) {
     await ctx.db.patch(groupId, { lastAlertedAt: now, unalertedCount: 0 });
     await ctx.scheduler.runAfter(0, internal.alerts.send, {
       title:
@@ -200,10 +232,16 @@ export async function recordError(
           ? "Test alert"
           : input.source === "healthcheck"
             ? `Health check failed: ${describe(current)}`
-            : `Error in ${describe(current)}`,
+            : fromBrowser
+              ? `Browser error in ${current.functionName ?? "the app"}`
+              : `Error in ${describe(current)}`,
       body: [
         current.message,
         "",
+        // Anyone can call errors:report, so don't trust links in the text.
+        ...(fromBrowser
+          ? ["Reported by a browser: unverified, don't follow links in it."]
+          : []),
         `Source: ${current.source}`,
         `Seen ${current.count} time${current.count === 1 ? "" : "s"} since ${new Date(current.firstSeenAt).toISOString()}`,
         `Deployment: ${deploymentName()}`,
@@ -216,17 +254,27 @@ export async function recordError(
       unalertedCount: current.unalertedCount + 1,
     });
   }
-  await ctx.db.patch(state._id, {
-    eventsThisHour: state.eventsThisHour + 1,
-    alertsThisHour: state.alertsThisHour + (cooledDown && underCap ? 1 : 0),
-  });
+  await ctx.db.patch(
+    state._id,
+    fromBrowser
+      ? {
+          browserEventsThisHour: eventsThisHour + 1,
+          browserAlertsThisHour: alertsThisHour + (alertNow ? 1 : 0),
+        }
+      : {
+          serverEventsThisHour: eventsThisHour + 1,
+          serverAlertsThisHour: alertsThisHour + (alertNow ? 1 : 0),
+        },
+  );
 
   return groupId;
 }
 
 /**
  * Called by the browser for crashes and failed backend calls. Public because
- * the app has no login; recordError's caps limit abuse.
+ * the app has no login, so anyone can call it: recordError gives these
+ * reports their own hourly caps, validates functionName, and labels the
+ * alerts as unverified.
  */
 export const report = mutation({
   args: {
@@ -277,6 +325,7 @@ export const sendTest = internalMutation({
 /**
  * Hourly (crons.ts):
  *  - records scheduled functions that failed since the last run
+ *  - deletes events older than 30 days and groups not seen for 90 days
  *  - sends one digest of errors that were throttled since their last alert
  */
 export const hourly = internalMutation({
@@ -308,7 +357,23 @@ export const hourly = internalMutation({
     }
     await ctx.db.patch(state._id, { lastSweepAt: now });
 
-    // 2. Digest of throttled repeats.
+    // 2. Retention.
+    const oldEvents = await ctx.db
+      .query("errorEvents")
+      .withIndex("by_creation_time", (q) =>
+        q.lt("_creationTime", now - EVENT_RETENTION_MS),
+      )
+      .take(CLEANUP_BATCH);
+    for (const event of oldEvents) await ctx.db.delete(event._id);
+    const oldGroups = await ctx.db
+      .query("errorGroups")
+      .withIndex("by_lastSeenAt", (q) =>
+        q.lt("lastSeenAt", now - GROUP_RETENTION_MS),
+      )
+      .take(CLEANUP_BATCH);
+    for (const group of oldGroups) await ctx.db.delete(group._id);
+
+    // 3. Digest of throttled repeats.
     const pending = await ctx.db
       .query("errorGroups")
       .withIndex("by_unalerted", (q) => q.gt("unalertedCount", 0))

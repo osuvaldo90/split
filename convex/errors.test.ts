@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConvexError } from "convex/values";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
-import { toUnexpectedConvexError } from "./functions";
+import { moduleFromStack, toUnexpectedConvexError } from "./functions";
 import {
+  EVENT_RETENTION_MS,
   HOUR_MS,
-  MAX_IMMEDIATE_ALERTS_PER_HOUR,
+  MAX_BROWSER_ALERTS_PER_HOUR,
+  MAX_BROWSER_EVENTS_PER_HOUR,
   normalizeMessage,
   redactSessionCodes,
 } from "./errors";
@@ -48,7 +50,15 @@ describe("function wrappers", () => {
     expect(converted).toBeInstanceOf(ConvexError);
     expect(converted.data.kind).toBe("unexpected");
     expect(converted.data.message).toBe("x is undefined");
-    expect(converted.data.stack).toContain("TypeError");
+    // The server stack stays in the logs; browsers don't get it.
+    expect(converted.data).not.toHaveProperty("stack");
+  });
+
+  it("finds the failing module in an action's stack", () => {
+    const stack = `Error: 404 not found
+    at wrapped (../convex/functions.ts:88:20)
+    at handler (../convex/actions/parseReceipt.ts:220:30)`;
+    expect(moduleFromStack(stack)).toBe("actions/parseReceipt");
   });
 
   it("passes expected rejections through as ConvexError with a string", async () => {
@@ -86,7 +96,8 @@ describe("errors:report", () => {
 
     const alerts = await scheduledAlerts(t);
     expect(alerts).toHaveLength(1);
-    expect(alerts[0].args[0].title).toBe("Error in items:add");
+    expect(alerts[0].args[0].title).toBe("Browser error in items:add");
+    expect(alerts[0].args[0].body).toContain("unverified");
     expect(alerts[0].args[0].body).toContain("Cannot read properties");
   });
 
@@ -118,20 +129,80 @@ describe("errors:report", () => {
     expect(event.requestId).toBe("9a90ceedf7942691");
   });
 
+  it("drops function names that aren't real function names", async () => {
+    const t = convexTest(schema);
+    await t.mutation(api.errors.report, {
+      source: "frontend",
+      functionName: "Login: visit evil.example",
+      message: "boom",
+    });
+    const [alert] = await scheduledAlerts(t);
+    expect(alert.args[0].title).toBe("Browser error in the app");
+  });
+
   it("caps immediate alerts per hour", async () => {
     const t = convexTest(schema);
-    for (let i = 0; i <= MAX_IMMEDIATE_ALERTS_PER_HOUR; i++) {
+    for (let i = 0; i <= MAX_BROWSER_ALERTS_PER_HOUR; i++) {
       await t.mutation(api.errors.report, {
         source: "frontend",
-        functionName: `fn${String.fromCharCode(97 + i)}`,
+        functionName: `items:fn${String.fromCharCode(97 + i)}`,
         message: "boom",
       });
     }
-    expect(await scheduledAlerts(t)).toHaveLength(
-      MAX_IMMEDIATE_ALERTS_PER_HOUR,
-    );
+    expect(await scheduledAlerts(t)).toHaveLength(MAX_BROWSER_ALERTS_PER_HOUR);
     const unalerted = (await groups(t)).filter((g) => g.unalertedCount > 0);
     expect(unalerted).toHaveLength(1);
+  });
+});
+
+describe("flood protection", () => {
+  it("a flood of browser reports can't hide a backend failure", async () => {
+    const t = convexTest(schema);
+    for (let i = 0; i < MAX_BROWSER_EVENTS_PER_HOUR + 5; i++) {
+      await t.mutation(api.errors.report, {
+        source: "frontend",
+        message: `spam ${String.fromCharCode(97 + (i % 26))}${"z".repeat(Math.floor(i / 26))}`,
+      });
+    }
+    const before = (await scheduledAlerts(t)).length;
+    expect(before).toBe(MAX_BROWSER_ALERTS_PER_HOUR);
+
+    await t.mutation(internal.errors.record, {
+      source: "healthcheck",
+      functionName: "receipt model check",
+      message: "Model claude-x not found; update RECEIPT_MODEL",
+    });
+    const alerts = await scheduledAlerts(t);
+    expect(alerts).toHaveLength(before + 1);
+    expect(alerts[alerts.length - 1].args[0].body).toContain(
+      "update RECEIPT_MODEL",
+    );
+
+    // New browser error kinds past the cap share one overflow group.
+    const all = await groups(t);
+    expect(all.filter((g) => g.signature === "overflow")).toHaveLength(1);
+    expect(all.find((g) => g.source === "healthcheck")?.message).toContain(
+      "RECEIPT_MODEL",
+    );
+  });
+});
+
+describe("retention", () => {
+  it("deletes old events and stale groups", async () => {
+    const t = convexTest(schema);
+    await report(t, "old");
+    vi.setSystemTime(Date.now() + EVENT_RETENTION_MS + HOUR_MS);
+    await report(t, "new");
+    await t.mutation(internal.errors.hourly, {});
+    const events = await t.run((ctx) => ctx.db.query("errorEvents").collect());
+    expect(events.map((e) => e.message)).toEqual(["new"]);
+    // Groups are kept longer (90 days), so both still exist.
+    expect(await groups(t)).toHaveLength(2);
+
+    vi.setSystemTime(Date.now() + 61 * 24 * HOUR_MS);
+    await report(t, "new");
+    await t.mutation(internal.errors.hourly, {});
+    expect((await groups(t)).map((g) => g.message)).toEqual(["new"]);
   });
 });
 

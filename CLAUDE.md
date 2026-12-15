@@ -50,10 +50,10 @@ To run a single test file: `npx vitest run convex/calculations.test.ts`
 
 **Errors and alerting.** Every failure ends up as a phone alert via ntfy (topic in the `NTFY_ALERT_TOPIC` env var, per deployment):
 
-- Import `query`/`mutation`/`action` (and `internal*`) from `convex/functions.ts`, never `_generated/server`. The wrappers turn unexpected errors into `ConvexError({ kind: "unexpected", message, stack })` so the browser can report them (Convex redacts plain errors in production).
+- Import `query`/`mutation`/`action` (and `internal*`) from `convex/functions.ts`, never `_generated/server` (exception: `alerts.ts`, so a failing alert can't trigger another). Convex redacts plain errors in production, so the wrappers rethrow unexpected query/mutation errors as `ConvexError({ kind: "unexpected", message })` for the browser to report (no stack; that stays in the logs). Actions record their own failures server-side and send the browser only `{ kind: "unexpected", reported: true }`.
 - Throw deliberate rejections (validation, permissions, "name taken") as `new ConvexError("user-facing message")`. These are shown to the user and never alert. A plain `throw new Error` means a bug and alerts.
 - Frontend: import `useMutation`/`useAction` from `src/lib/convex.ts` (they report failures, then rethrow). Show messages with `getErrorMessage(err, fallback)`. Call `reportError(err)` in any `catch` that swallows a non-Convex error. Render crashes go through `ErrorBoundary`.
-- `convex/errors.ts` groups, counts and throttles (one alert per error group per hour, plus an hourly digest); `convex/crons.ts` runs the daily receipt-model check and the hourly digest.
+- `convex/errors.ts` groups, counts and throttles (one alert per error group per hour, plus an hourly digest). Browser reports (`errors:report` is public) have their own hourly caps so they can't crowd out backend-detected failures. Events are kept 30 days, groups 90. `convex/crons.ts` runs the daily receipt-model check and the hourly job.
 - Test alerts: `npx convex run errors:sendTest`. Check the model: `npx convex run actions/modelHealth:check`.
 
 ### Backend (`convex/`)

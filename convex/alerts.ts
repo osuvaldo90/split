@@ -7,7 +7,9 @@
 // a dev deployment) errors are still recorded, just not pushed.
 
 import { v } from "convex/values";
-import { internalAction } from "./functions";
+// Raw builder on purpose (see functions.ts): a failing alert must not record
+// an error that schedules another alert.
+import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { alertPriority } from "./schema";
 
