@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation } from "../lib/convex";
+import { getErrorMessage } from "../lib/errorReporting";
 import { useNavigate, Link } from "react-router";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
@@ -148,15 +149,13 @@ export default function Home() {
         navigate(`/bill/${newCode}/items`);
       }
     } catch (err) {
-      // Parse Convex error messages to extract user-friendly portion
-      let errorMessage = isJoinMode
-        ? "Failed to join bill"
-        : "Failed to create bill";
-      if (err instanceof Error) {
-        const match = err.message.match(/Uncaught Error:\s*(.+)$/);
-        errorMessage = match ? match[1] : err.message;
-      }
-      setJoinError(errorMessage);
+      // Unexpected failures were already reported by the useMutation wrapper
+      setJoinError(
+        getErrorMessage(
+          err,
+          isJoinMode ? "Failed to join bill" : "Failed to create bill",
+        ),
+      );
       setIsSubmitting(false);
     }
   }

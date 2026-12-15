@@ -1,6 +1,8 @@
 // convex/validation.ts
 // Input validation helpers for security
 
+import { ConvexError } from "convex/values";
+
 // Max lengths for string inputs
 export const MAX_NAME_LENGTH = 100;
 export const MAX_ITEM_NAME_LENGTH = 200;
@@ -15,10 +17,12 @@ export const MAX_QUANTITY = 999;
 export function validateName(name: string, fieldName: string = "Name"): string {
   const trimmed = name.trim();
   if (trimmed.length === 0) {
-    throw new Error(`${fieldName} cannot be empty`);
+    throw new ConvexError(`${fieldName} cannot be empty`);
   }
   if (trimmed.length > MAX_NAME_LENGTH) {
-    throw new Error(`${fieldName} cannot exceed ${MAX_NAME_LENGTH} characters`);
+    throw new ConvexError(
+      `${fieldName} cannot exceed ${MAX_NAME_LENGTH} characters`,
+    );
   }
   return trimmed;
 }
@@ -26,10 +30,10 @@ export function validateName(name: string, fieldName: string = "Name"): string {
 export function validateItemName(name: string): string {
   const trimmed = name.trim();
   if (trimmed.length === 0) {
-    throw new Error("Item name cannot be empty");
+    throw new ConvexError("Item name cannot be empty");
   }
   if (trimmed.length > MAX_ITEM_NAME_LENGTH) {
-    throw new Error(
+    throw new ConvexError(
       `Item name cannot exceed ${MAX_ITEM_NAME_LENGTH} characters`,
     );
   }
@@ -41,45 +45,45 @@ export function validateMoney(
   fieldName: string = "Amount",
 ): number {
   if (!Number.isFinite(cents)) {
-    throw new Error(`${fieldName} must be a valid number`);
+    throw new ConvexError(`${fieldName} must be a valid number`);
   }
   if (cents < 0) {
-    throw new Error(`${fieldName} cannot be negative`);
+    throw new ConvexError(`${fieldName} cannot be negative`);
   }
   if (cents > MAX_MONEY_CENTS) {
-    throw new Error(`${fieldName} cannot exceed $100,000`);
+    throw new ConvexError(`${fieldName} cannot exceed $100,000`);
   }
   if (!Number.isInteger(cents)) {
-    throw new Error(`${fieldName} must be a whole number (cents)`);
+    throw new ConvexError(`${fieldName} must be a whole number (cents)`);
   }
   return cents;
 }
 
 export function validateQuantity(quantity: number): number {
   if (!Number.isFinite(quantity)) {
-    throw new Error("Quantity must be a valid number");
+    throw new ConvexError("Quantity must be a valid number");
   }
   if (quantity < 1) {
-    throw new Error("Quantity must be at least 1");
+    throw new ConvexError("Quantity must be at least 1");
   }
   if (quantity > MAX_QUANTITY) {
-    throw new Error(`Quantity cannot exceed ${MAX_QUANTITY}`);
+    throw new ConvexError(`Quantity cannot exceed ${MAX_QUANTITY}`);
   }
   if (!Number.isInteger(quantity)) {
-    throw new Error("Quantity must be a whole number");
+    throw new ConvexError("Quantity must be a whole number");
   }
   return quantity;
 }
 
 export function validateTipPercent(percent: number): number {
   if (!Number.isFinite(percent)) {
-    throw new Error("Tip percent must be a valid number");
+    throw new ConvexError("Tip percent must be a valid number");
   }
   if (percent < 0) {
-    throw new Error("Tip percent cannot be negative");
+    throw new ConvexError("Tip percent cannot be negative");
   }
   if (percent > 100) {
-    throw new Error("Tip percent cannot exceed 100%");
+    throw new ConvexError("Tip percent cannot exceed 100%");
   }
   return percent;
 }

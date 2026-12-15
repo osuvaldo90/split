@@ -1,5 +1,5 @@
-import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { query, mutation } from "./functions";
+import { ConvexError, v } from "convex/values";
 import { validateName, validateMoney, validateTipPercent } from "./validation";
 
 // Generate a random 6-character alphanumeric code
@@ -85,10 +85,10 @@ export const updateTip = mutation({
   handler: async (ctx, args) => {
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can modify bill settings");
+      throw new ConvexError("Only the host can modify bill settings");
     }
     if (participant.sessionId !== args.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     // Validate tip value based on type
@@ -116,10 +116,10 @@ export const updateTax = mutation({
   handler: async (ctx, args) => {
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can modify bill settings");
+      throw new ConvexError("Only the host can modify bill settings");
     }
     if (participant.sessionId !== args.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     // Validate tax amount
@@ -139,10 +139,10 @@ export const updateMerchant = mutation({
   handler: async (ctx, args) => {
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can modify bill settings");
+      throw new ConvexError("Only the host can modify bill settings");
     }
     if (participant.sessionId !== args.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     await ctx.db.patch(args.sessionId, { merchant: args.merchant });

@@ -1,5 +1,5 @@
-import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { query, mutation } from "./functions";
+import { ConvexError, v } from "convex/values";
 import {
   validateItemName,
   validateMoney,
@@ -30,13 +30,13 @@ export const add = mutation({
     // Verify participant exists and belongs to this session
     const participant = await ctx.db.get(args.participantId);
     if (!participant || participant.sessionId !== args.sessionId) {
-      throw new Error("Not authorized to add items to this session");
+      throw new ConvexError("Not authorized to add items to this session");
     }
 
     // Verify session exists
     const session = await ctx.db.get(args.sessionId);
     if (!session) {
-      throw new Error("Session not found");
+      throw new ConvexError("Session not found");
     }
 
     // Validate inputs
@@ -68,17 +68,17 @@ export const update = mutation({
     // Verify item exists and belongs to a valid session
     const item = await ctx.db.get(args.itemId);
     if (!item) {
-      throw new Error("Item not found");
+      throw new ConvexError("Item not found");
     }
     const session = await ctx.db.get(item.sessionId);
     if (!session) {
-      throw new Error("Session not found");
+      throw new ConvexError("Session not found");
     }
 
     // Verify participant exists and belongs to item's session
     const participant = await ctx.db.get(args.participantId);
     if (!participant || participant.sessionId !== item.sessionId) {
-      throw new Error("Not authorized to edit items in this session");
+      throw new ConvexError("Not authorized to edit items in this session");
     }
 
     // Validate and build updates
@@ -107,18 +107,18 @@ export const remove = mutation({
     // Verify participant is host
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can remove items");
+      throw new ConvexError("Only the host can remove items");
     }
 
     // Verify item exists
     const item = await ctx.db.get(args.itemId);
     if (!item) {
-      throw new Error("Item not found");
+      throw new ConvexError("Item not found");
     }
 
     // Verify participant's session matches item's session
     if (participant.sessionId !== item.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     // Delete all claims for this item
@@ -151,18 +151,18 @@ export const addBulk = mutation({
   handler: async (ctx, args) => {
     // Validate array length to prevent DoS
     if (args.items.length > 500) {
-      throw new Error("Too many items (max 500)");
+      throw new ConvexError("Too many items (max 500)");
     }
 
     // Verify participant is host
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can replace all items");
+      throw new ConvexError("Only the host can replace all items");
     }
 
     // Verify participant's session matches the target session
     if (participant.sessionId !== args.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     // Validate all items before making any changes

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { useMutation } from "convex/react";
+import { useMutation } from "../lib/convex";
+import { getErrorMessage } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import { getLastUsedName, setLastUsedName } from "../lib/userPreferences";
@@ -54,13 +55,8 @@ export default function JoinGate({ session, onJoined }: JoinGateProps) {
       // Notify parent to show bill content
       onJoined(participantId);
     } catch (err) {
-      // Parse Convex error messages to extract user-friendly portion
-      let errorMessage = "Failed to join bill";
-      if (err instanceof Error) {
-        const match = err.message.match(/Uncaught Error:\s*(.+)$/);
-        errorMessage = match ? match[1] : err.message;
-      }
-      setError(errorMessage);
+      // Unexpected failures were already reported by the useMutation wrapper
+      setError(getErrorMessage(err, "Failed to join bill"));
       setIsJoining(false);
     }
   }

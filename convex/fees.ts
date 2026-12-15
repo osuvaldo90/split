@@ -1,5 +1,5 @@
-import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { query, mutation } from "./functions";
+import { ConvexError, v } from "convex/values";
 import { validateMoney } from "./validation";
 
 // Max label length for fee labels
@@ -15,10 +15,10 @@ const MAX_FEES_PER_SESSION = 50;
 function validateFeeLabel(label: string): string {
   const trimmed = label.trim();
   if (trimmed.length === 0) {
-    throw new Error("Fee label cannot be empty");
+    throw new ConvexError("Fee label cannot be empty");
   }
   if (trimmed.length > MAX_FEE_LABEL_LENGTH) {
-    throw new Error(
+    throw new ConvexError(
       `Fee label cannot exceed ${MAX_FEE_LABEL_LENGTH} characters`,
     );
   }
@@ -48,12 +48,12 @@ export const add = mutation({
     // Verify participant exists and is host
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can add fees");
+      throw new ConvexError("Only the host can add fees");
     }
 
     // Verify participant's session matches the target session
     if (participant.sessionId !== args.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     // Validate inputs
@@ -84,18 +84,18 @@ export const addBulk = mutation({
   handler: async (ctx, args) => {
     // Validate array length to prevent DoS
     if (args.fees.length > MAX_FEES_PER_SESSION) {
-      throw new Error(`Too many fees (max ${MAX_FEES_PER_SESSION})`);
+      throw new ConvexError(`Too many fees (max ${MAX_FEES_PER_SESSION})`);
     }
 
     // Verify participant is host
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can replace all fees");
+      throw new ConvexError("Only the host can replace all fees");
     }
 
     // Verify participant's session matches the target session
     if (participant.sessionId !== args.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     // Validate all fees before making any changes
@@ -140,18 +140,18 @@ export const update = mutation({
     // Verify fee exists
     const fee = await ctx.db.get(args.feeId);
     if (!fee) {
-      throw new Error("Fee not found");
+      throw new ConvexError("Fee not found");
     }
 
     // Verify participant exists and is host
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can update fees");
+      throw new ConvexError("Only the host can update fees");
     }
 
     // Verify participant's session matches the fee's session
     if (participant.sessionId !== fee.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     // Validate and build updates
@@ -177,18 +177,18 @@ export const remove = mutation({
     // Verify fee exists
     const fee = await ctx.db.get(args.feeId);
     if (!fee) {
-      throw new Error("Fee not found");
+      throw new ConvexError("Fee not found");
     }
 
     // Verify participant exists and is host
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
-      throw new Error("Only the host can remove fees");
+      throw new ConvexError("Only the host can remove fees");
     }
 
     // Verify participant's session matches the fee's session
     if (participant.sessionId !== fee.sessionId) {
-      throw new Error("Participant not in this session");
+      throw new ConvexError("Participant not in this session");
     }
 
     await ctx.db.delete(args.feeId);

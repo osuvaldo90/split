@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { ConvexError } from "convex/values";
 import { useOutletContext } from "react-router";
-import { useAction, useMutation } from "convex/react";
+import { useAction, useMutation } from "../lib/convex";
+import { getErrorMessage, reportError } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture from "../components/ReceiptCapture";
@@ -36,6 +38,14 @@ const REJECTION_MESSAGES: Record<string, { title: string; hint: string }> = {
   other: {
     title: "We couldn't recognize this as a receipt",
     hint: "Try taking a clearer photo of your receipt",
+  },
+  unsupported_format: {
+    title: "This image format isn't supported",
+    hint: "Use a JPEG, PNG, GIF or WebP photo, or take the photo with the camera button",
+  },
+  too_large: {
+    title: "This photo is too large (over 5 MB)",
+    hint: "Try a lower-resolution photo or a screenshot of the receipt",
   },
 };
 
@@ -112,7 +122,8 @@ export default function Items() {
       }));
 
       if (!currentParticipantId) {
-        throw new Error("Must be joined to upload receipt");
+        // Expected (shown to the user, not reported)
+        throw new ConvexError("Must be joined to upload receipt");
       }
       await addBulk({
         sessionId: session._id,
@@ -163,10 +174,13 @@ export default function Items() {
       // Reset to idle - items are now visible via real-time query
       setReceiptState({ step: "idle" });
     } catch (error) {
+      reportError(error);
       setReceiptState({
         step: "error",
-        message:
-          error instanceof Error ? error.message : "Unknown error occurred",
+        message: getErrorMessage(
+          error,
+          "Something went wrong while scanning the receipt. Please try again.",
+        ),
       });
     }
   }

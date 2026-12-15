@@ -1,5 +1,5 @@
-import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { query, mutation } from "./functions";
+import { ConvexError, v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import {
   calculateItemShare,
@@ -37,7 +37,7 @@ export const join = mutation({
     // Verify session exists
     const session = await ctx.db.get(args.sessionId);
     if (!session) {
-      throw new Error(
+      throw new ConvexError(
         "Session not found. Please check the code and try again.",
       );
     }
@@ -57,7 +57,7 @@ export const join = mutation({
     );
 
     if (duplicate) {
-      throw new Error(
+      throw new ConvexError(
         "That name is already taken. Please choose a different name.",
       );
     }
@@ -83,18 +83,18 @@ export const updateName = mutation({
     // Get the target participant
     const targetParticipant = await ctx.db.get(args.participantId);
     if (!targetParticipant) {
-      throw new Error("Participant not found");
+      throw new ConvexError("Participant not found");
     }
 
     // Get the caller's participant record
     const callerParticipant = await ctx.db.get(args.callerParticipantId);
     if (!callerParticipant) {
-      throw new Error("Caller participant not found");
+      throw new ConvexError("Caller participant not found");
     }
 
     // Verify caller is in the same session as target
     if (callerParticipant.sessionId !== targetParticipant.sessionId) {
-      throw new Error("Not authorized to update this participant");
+      throw new ConvexError("Not authorized to update this participant");
     }
 
     // Check authorization: caller is updating self OR caller is host
@@ -102,7 +102,7 @@ export const updateName = mutation({
     const isHost = callerParticipant.isHost === true;
 
     if (!isUpdatingSelf && !isHost) {
-      throw new Error("Not authorized to update this participant");
+      throw new ConvexError("Not authorized to update this participant");
     }
 
     // Validate and trim name
@@ -122,7 +122,7 @@ export const updateName = mutation({
     );
 
     if (duplicate) {
-      throw new Error("That name is already taken");
+      throw new ConvexError("That name is already taken");
     }
 
     await ctx.db.patch(args.participantId, {
@@ -138,7 +138,7 @@ export const getTotals = query({
     // 1. Fetch all data
     const session = await ctx.db.get(args.sessionId);
     if (!session) {
-      throw new Error("Session not found");
+      throw new ConvexError("Session not found");
     }
 
     const participants = await ctx.db

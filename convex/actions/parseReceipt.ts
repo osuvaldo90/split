@@ -1,8 +1,10 @@
 "use node";
 
-import { action } from "../_generated/server";
+import { action } from "../functions";
 import { v } from "convex/values";
 import Anthropic from "@anthropic-ai/sdk";
+import { internal } from "../_generated/api";
+import { RECEIPT_MODEL } from "../model";
 
 const RECEIPT_VALIDATION_PROMPT = `Analyze this image and determine if it is a receipt (a purchase record from a store, restaurant, or service).
 
@@ -143,6 +145,24 @@ interface HandwrittenTip {
   raw_text?: string;
 }
 
+export type RejectionReason =
+  | "landscape_photo"
+  | "document"
+  | "blurry"
+  | "other"
+  // Checked before calling the API, which rejects these with an HTTP 400
+  | "unsupported_format"
+  | "too_large";
+
+// Image types and size the Claude API accepts
+const SUPPORTED_MEDIA_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+] as const;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
 // Response type for parsed receipt data
 export type ParsedReceipt =
   | {
@@ -159,7 +179,7 @@ export type ParsedReceipt =
     }
   | {
       error: string;
-      rejection_reason: "landscape_photo" | "document" | "blurry" | "other";
+      rejection_reason: RejectionReason;
       description: string;
     };
 
@@ -198,16 +218,31 @@ export const parseReceipt = action({
       throw new Error("Image not found in storage");
     }
 
+    // Photos the API would reject: tell the user instead of failing (and
+    // alerting) on the API's HTTP 400.
+    if (
+      !(SUPPORTED_MEDIA_TYPES as readonly string[]).includes(imageBlob.type)
+    ) {
+      return {
+        error: "unsupported_image",
+        rejection_reason: "unsupported_format",
+        description: `Unsupported image type: ${imageBlob.type || "unknown"}`,
+      };
+    }
+    if (imageBlob.size > MAX_IMAGE_BYTES) {
+      return {
+        error: "image_too_large",
+        rejection_reason: "too_large",
+        description: `Image is ${(imageBlob.size / 1024 / 1024).toFixed(1)} MB`,
+      };
+    }
+
     // Convert blob to base64
     const arrayBuffer = await imageBlob.arrayBuffer();
     const base64 = Buffer.from(arrayBuffer).toString("base64");
 
     // Determine media type from blob
-    const mediaType = imageBlob.type as
-      | "image/jpeg"
-      | "image/png"
-      | "image/gif"
-      | "image/webp";
+    const mediaType = imageBlob.type as (typeof SUPPORTED_MEDIA_TYPES)[number];
 
     // Initialize Anthropic client (API key from environment)
     const anthropic = new Anthropic({
@@ -216,7 +251,7 @@ export const parseReceipt = action({
 
     // Call Claude Vision API with structured outputs
     const response = await anthropic.messages.create({
-      model: "claude-sonnet-5-5",
+      model: RECEIPT_MODEL,
       // Sonnet 5.5 thinks adaptively by default; thinking tokens count toward
       // max_tokens, so leave headroom for both reasoning and the JSON output.
       max_tokens: 16000,
@@ -249,6 +284,14 @@ export const parseReceipt = action({
 
     // Safety classifiers can decline a request (HTTP 200, no JSON body)
     if (response.stop_reason === "refusal") {
+      // Usually the photo, not the code, so this alerts at low priority.
+      await ctx.runMutation(internal.errors.record, {
+        source: "backend",
+        functionName: "actions/parseReceipt:parseReceipt",
+        message: "Receipt scan was declined by the model (refusal)",
+        priority: "low",
+        clientTriggered: true,
+      });
       return { error: "Receipt scan was declined by the model", raw: "" };
     }
 

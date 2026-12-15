@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "convex/react";
+import { useQuery } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { useOutletContext } from "react-router";
 import { Context } from "../pages/Session";
