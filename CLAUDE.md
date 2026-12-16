@@ -24,6 +24,41 @@ npm run lint            # Run ESLint
 
 To run a single test file: `npx vitest run convex/calculations.test.ts`
 
+## Change Process: Implement, then Verify (up to 3 rounds)
+
+Every code change goes through one implement phase and then up to three verification rounds. Do not call a change done, commit it, or report it as complete until a round passes cleanly.
+
+### 1. Implement
+
+- Before writing code, read the files you'll touch and the patterns nearby (for example `convex/functions.ts` wrappers, `src/lib/convex.ts` hooks, integer cents).
+- Make the smallest change that fully meets the request. Add or update tests with it: unit tests for logic in `convex/`, E2E tests in `e2e/` for user-visible flows.
+- Ask before adding a new dependency.
+
+### 2. Verify (one round)
+
+Run every check, in this order, and record the result of each:
+
+1. **Static checks**: `npm run lint` and `npm run build`. Both must pass with no new warnings.
+2. **Tests**: `npm test`. When the change touches UI or a user flow, also run the E2E specs that cover it (`npx playwright test <spec> --trace off`).
+3. **Diff review**: read the whole `git diff` against these rules:
+   - Money is in integer cents, and tax/tip still sums exactly.
+   - Server functions import from `convex/functions.ts`. Frontend mutations and actions come from `src/lib/convex.ts`.
+   - User-facing rejections are `ConvexError("...")`. Swallowed errors call `reportError`.
+   - Every new table or index is scoped by `sessionId`. Mutations verify participant and host identity.
+   - Inputs are bounded through `validation.ts`.
+   - No leftover debug code, dead code, or unrelated edits.
+4. **Behavior check**: for UI changes, run the app and check the changed screen at a mobile viewport. For backend changes, confirm that a test exercises the new path, including the failure path.
+
+### 3. Fix and repeat
+
+- If any check fails, fix the cause (never skip or weaken a test to get green) and start a new round from step 1. A fix can break something you already checked.
+- Stop as soon as a round passes with no fixes needed. That is the only state in which the change counts as complete.
+- **Hard limit: 3 verification rounds.** If round 3 still finds problems, stop and report to the user: what passes, what still fails (with output), and what you suspect. Do not keep iterating, and do not present the change as done.
+
+### Reporting
+
+When finishing, state how many rounds it took and what each one found and fixed, for example: "Round 1: lint error, fixed. Round 2: clean." If a check could not run (for example, E2E needs a Convex deployment that isn't available), say so explicitly rather than counting it as passed.
+
 ## Architecture
 
 **Split** is a real-time collaborative bill-splitting app. No authentication — 6-character alphanumeric session codes are the security boundary.
