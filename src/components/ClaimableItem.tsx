@@ -352,13 +352,8 @@ export default function ClaimableItem({
 
       {/* Unclaimed indicator */}
       {isUnclaimed && (
-        <div className="mt-2 flex items-center gap-2 text-sm">
-          <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
-            Unclaimed
-          </span>
-          <span className="text-yellow-700">
-            {canClaim ? "Tap to claim" : "Join to claim items"}
-          </span>
+        <div className="mt-2 text-sm text-yellow-700">
+          {canClaim ? "Tap to claim" : "Join to claim items"}
         </div>
       )}
 
