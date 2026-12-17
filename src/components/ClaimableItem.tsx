@@ -273,7 +273,7 @@ export default function ClaimableItem({
         hasClaimed
           ? "bg-blue-50 border-l-4 border-l-blue-500 border-y border-r border-y-blue-200 border-r-blue-200"
           : isUnclaimed
-            ? "bg-gray-50 border border-dashed border-gray-300 opacity-70"
+            ? "bg-white border-2 border-dashed border-amber-400"
             : "bg-gray-50 border border-gray-200"
       } ${isFlashing ? "ring-2 ring-blue-400 ring-opacity-75" : ""}`}
     >
@@ -307,7 +307,7 @@ export default function ClaimableItem({
 
       {/* Claimer names */}
       {claimerNames.length > 0 && (
-        <div className="mt-2 text-sm text-gray-600 flex flex-wrap gap-1">
+        <div className="mt-2 text-sm text-gray-600 flex flex-wrap items-center gap-1">
           {claims.map((c) => {
             const participant = participants.find(
               (p) => p._id === c.participantId,
@@ -347,16 +347,51 @@ export default function ClaimableItem({
               </span>
             );
           })}
+          {canClaim && !hasClaimed && (
+            <span className="ml-1 inline-flex items-center gap-1 text-sm font-medium text-blue-600">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-4 w-4"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
+                  clipRule="evenodd"
+                />
+              </svg>
+              Tap to split
+            </span>
+          )}
         </div>
       )}
 
       {/* Unclaimed indicator */}
-      {claimerNames.length === 0 && canClaim && (
-        <div className="mt-2 text-sm text-gray-400 italic">Tap to claim</div>
+      {isUnclaimed && (
+        <div className="mt-2 text-sm text-amber-700 flex items-center gap-1">
+          {canClaim && (
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-4 w-4"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fillRule="evenodd"
+                d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
+                clipRule="evenodd"
+              />
+            </svg>
+          )}
+          {canClaim ? "Tap to claim" : "Join to claim items"}
+        </div>
       )}
 
-      {/* Not joined indicator */}
-      {!canClaim && (
+      {/* Not joined indicator (claimed items) */}
+      {!isUnclaimed && !canClaim && (
         <div className="mt-2 text-sm text-gray-400 italic">
           Join to claim items
         </div>
