@@ -307,7 +307,7 @@ export default function ClaimableItem({
 
       {/* Claimer names */}
       {claimerNames.length > 0 && (
-        <div className="mt-2 text-sm text-gray-600 flex flex-wrap gap-1">
+        <div className="mt-2 text-sm text-gray-600 flex flex-wrap items-center gap-1">
           {claims.map((c) => {
             const participant = participants.find(
               (p) => p._id === c.participantId,
@@ -347,6 +347,9 @@ export default function ClaimableItem({
               </span>
             );
           })}
+          {canClaim && !hasClaimed && (
+            <span className="ml-1 text-xs text-gray-500">Tap to split</span>
+          )}
         </div>
       )}
 
