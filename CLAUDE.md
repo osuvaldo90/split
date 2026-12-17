@@ -48,7 +48,7 @@ PR descriptions:
 - Describe what changed in the app at a product level (what users see or can do), never code-level changes (files, functions, refactors).
 - No attribution footer: no "Generated with Claude Code" line and no Claude Code session link. The description ends with the Evidence part.
 - End with an **Evidence** part: the proof the work is complete, from the `CLEAN` verification round. For example "Verifiers came back clean (2 rounds)", "Unit tests pass (87)" or screenshots; not limited to these. State anything that was not verified.
-- Embed screenshots from `pr-evidence/` with an absolute github.com URL (so it renders in private repos) pinned to the pushed commit's SHA (so it survives branch deletion and squash merges): `![caption](https://github.com/<owner>/<repo>/blob/<sha>/pr-evidence/<topic>/<file>.png?raw=true)`.
+- Embed screenshots from `pr-evidence/` with an absolute github.com URL (so it renders in private repos) pinned to the pushed commit's SHA (so it survives branch deletion and squash merges): `![caption](https://github.com/<owner>/<repo>/raw/<sha>/pr-evidence/<topic>/<file>.png)`.
 
 ## Architecture
 
