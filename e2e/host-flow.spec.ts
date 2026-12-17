@@ -60,22 +60,24 @@ test.describe("Host Flow", () => {
     await expect(page.locator("text=Fries")).toBeVisible();
 
     // Navigate to Tax & Tip tab
-    await page.click('button:has-text("Tax & Tip")');
+    await page.getByRole("link", { name: "Tax & Tip" }).click();
 
     // Wait for tab content to load - look for the Tip section header
     await expect(page.locator("h3:has-text('Tip')")).toBeVisible();
 
-    // The tip input is a percent input (adjacent to % sign) when in percent_subtotal mode
-    // Find the input next to the % sign in the Tip section
-    const tipInput = page.locator('input[inputmode="decimal"]').nth(2);
+    // The tip input is a percent input (adjacent to % sign) when in percent_subtotal mode.
+    // It is the only decimal input with placeholder "0" (fee amounts and the
+    // manual tip use "0.00").
+    const tipInput = page.locator(
+      'input[inputmode="decimal"][placeholder="0"]',
+    );
     await tipInput.fill("20");
     await tipInput.blur();
 
     // Verify tip is applied - look for the tip total display
-    await expect(page.locator("text=Tip total:")).toBeVisible();
     // With 5.00 subtotal and 20% tip, tip should be $1.00
-    // Use .first() since the value appears in multiple places
-    await expect(page.locator("text=$1.00").first()).toBeVisible();
+    const tipTotalRow = page.getByText("Tip total:").locator("..");
+    await expect(tipTotalRow).toContainText("$1.00");
   });
 
   test("E2E-04: can view summary with totals", async ({ page }) => {
@@ -97,13 +99,25 @@ test.describe("Host Flow", () => {
     // Claim the item by clicking on it (ClaimableItem component)
     await page.locator("text=Salad").click();
 
-    // Navigate to Summary tab
-    await page.click('button:has-text("Totals")');
+    // Wait for the claim to be saved (Alice's name appears in a pill on the item)
+    await expect(
+      page
+        .locator(".rounded-lg")
+        .filter({ hasText: "Salad" })
+        .locator("text=Alice"),
+    ).toBeVisible();
 
-    // Verify participant card shows with name and total
-    await expect(page.locator("text=Alice")).toBeVisible();
+    // Navigate to the Totals tab
+    await page.getByRole("link", { name: "Totals" }).click();
+    await expect(page).toHaveURL(/\/bill\/[A-Z0-9]{6}\/summary/);
+
+    // Verify Alice's participant card shows with name and total
+    const aliceCard = page
+      .locator(".rounded-lg.border-2")
+      .filter({ hasText: "Alice" });
+    await expect(aliceCard).toBeVisible();
     // The total should include the claimed item ($10.00)
     // Use .first() since the value appears in multiple places (main total and breakdown)
-    await expect(page.locator("text=$10.00").first()).toBeVisible();
+    await expect(aliceCard.locator("text=$10.00").first()).toBeVisible();
   });
 });

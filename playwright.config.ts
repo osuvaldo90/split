@@ -18,10 +18,16 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
   ],
+  // Local Convex backend + Vite, see e2e/start-servers.sh. The first run
+  // downloads the Convex backend binary, hence the long timeout.
   webServer: {
-    command: "npm run dev",
+    command: "bash e2e/start-servers.sh",
     url: "http://localhost:5173",
     reuseExistingServer: true,
-    timeout: 30000,
+    timeout: 180000,
+    // `convex dev` runs Vite in its own process group, which Playwright's
+    // default SIGKILL doesn't reach. On SIGINT it stops Vite and the local
+    // backend itself.
+    gracefulShutdown: { signal: "SIGINT", timeout: 10000 },
   },
 });

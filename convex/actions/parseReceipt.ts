@@ -3,8 +3,10 @@
 import { action } from "../functions";
 import { v } from "convex/values";
 import Anthropic from "@anthropic-ai/sdk";
+import { createHash } from "node:crypto";
 import { internal } from "../_generated/api";
 import { RECEIPT_MODEL } from "../model";
+import { E2E_RECEIPT_RESULT, shouldMockReceiptScan } from "../e2eReceipt";
 
 const RECEIPT_VALIDATION_PROMPT = `Analyze this image and determine if it is a receipt (a purchase record from a store, restaurant, or service).
 
@@ -237,9 +239,22 @@ export const parseReceipt = action({
       };
     }
 
-    // Convert blob to base64
     const arrayBuffer = await imageBlob.arrayBuffer();
-    const base64 = Buffer.from(arrayBuffer).toString("base64");
+    const imageBytes = Buffer.from(arrayBuffer);
+
+    // E2E tests: canned result for the fixture image on a local backend only
+    // (see e2eReceipt.ts). Never true on a cloud deployment.
+    if (
+      shouldMockReceiptScan(
+        process.env.CONVEX_CLOUD_URL,
+        createHash("sha256").update(imageBytes).digest("hex"),
+      )
+    ) {
+      return E2E_RECEIPT_RESULT;
+    }
+
+    // Convert image to base64
+    const base64 = imageBytes.toString("base64");
 
     // Determine media type from blob
     const mediaType = imageBlob.type as (typeof SUPPORTED_MEDIA_TYPES)[number];

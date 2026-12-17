@@ -51,7 +51,7 @@ test.describe("Join Flow", () => {
       await guestPage.click('button:has-text("Join Bill")');
 
       // 7. Verify navigation to session page
-      await expect(guestPage).toHaveURL(`/bill/${code}`);
+      await expect(guestPage).toHaveURL(`/bill/${code}/items`);
     } finally {
       await hostContext.close();
       await guestContext.close();
@@ -168,8 +168,8 @@ test.describe("Join Flow", () => {
           .locator("text=Carol"),
       ).toBeVisible();
 
-      // 3. Navigate to Summary tab
-      await guestPage.click('button:has-text("Totals")');
+      // 3. Navigate to the Totals tab
+      await guestPage.getByRole("link", { name: "Totals" }).click();
 
       // 4. Verify Carol's participant card shows with correct total
       // Carol's card should have $20.00 (font-bold for total)

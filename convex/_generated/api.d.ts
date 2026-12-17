@@ -14,6 +14,7 @@ import type * as alerts from "../alerts.js";
 import type * as calculations from "../calculations.js";
 import type * as claims from "../claims.js";
 import type * as crons from "../crons.js";
+import type * as e2eReceipt from "../e2eReceipt.js";
 import type * as errors from "../errors.js";
 import type * as fees from "../fees.js";
 import type * as functions from "../functions.js";
@@ -38,6 +39,7 @@ declare const fullApi: ApiFromModules<{
   calculations: typeof calculations;
   claims: typeof claims;
   crons: typeof crons;
+  e2eReceipt: typeof e2eReceipt;
   errors: typeof errors;
   fees: typeof fees;
   functions: typeof functions;
