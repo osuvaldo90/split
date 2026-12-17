@@ -20,6 +20,9 @@ npm run test:all        # Run unit + E2E tests
 
 # Lint
 npm run lint            # Run ESLint
+
+# UI evidence: seed a sample bill on a local backend, take phone-size screenshots
+npm run evidence -- [scenario.ts] [--out <dir>] [--compare <git-ref>] [--keep-running]
 ```
 
 To run a single test file: `npx vitest run convex/calculations.test.ts`

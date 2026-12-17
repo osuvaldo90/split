@@ -26,7 +26,7 @@ Run every check, in this order, and record each result:
    - Inputs are bounded through `validation.ts`.
    - No test was skipped, deleted or weakened to get green (`.skip`, `.only`, removed or loosened assertions).
    - No leftover debug code, dead code, or unrelated edits.
-4. **Behavior check**: for UI changes, run the app and check the changed screen at a mobile viewport, capturing screenshots for [Evidence](#evidence). For backend changes, confirm that a test exercises the new path, including the failure path.
+4. **Behavior check**: for UI changes, take screenshots of the changed screens with `npm run evidence` (see [Evidence](#evidence)) and look at them. For backend changes, confirm that a test exercises the new path, including the failure path.
 
 Then:
 
@@ -39,11 +39,11 @@ Collect evidence that the change works and meets the requirements, sized to the 
 
 - A check result with its key output line, for example "npm test: 87 passed".
 - For docs-only changes: "docs-only: format check passes, reread clean".
-- For UI or visual changes: Playwright screenshots of the changed screen at a mobile viewport with `deviceScaleFactor: 2`, plus before and after (the before from a base-commit worktree) when that helps. Save them only in the evidence directory from your prompt (create it if needed), with descriptive file names.
+- For UI or visual changes: phone-size screenshots of the changed screens from `npm run evidence -- [scenario.ts] --out <evidence dir> [--compare <base>]`. It starts a local Convex backend and Vite (or reuses a running Vite), seeds a bill through the public mutations and writes PNGs plus `manifest.json`; it exits non-zero if any shot failed. With no scenario it shoots the default bill (`scripts/evidence/scenarios/default.ts`: host and two guests; each tab from each person's view, plus not joined). When the change needs other data or interactions, write your own scenario `.ts` file in the evidence directory (import `defineScenario` and the types from `scripts/evidence/scenario.ts` by absolute path; examples in `scripts/evidence/scenarios/`). `--compare <base>` adds `before-*.png` from the base commit next to `after-*.png` from the working tree. Save evidence only in the evidence directory from your prompt.
 
 ## NOT RUN and pre-existing failures
 
-- E2E tests and running the app need a Convex deployment (`VITE_CONVEX_URL`). If none is available, report those checks as NOT RUN, never as passed.
+- E2E tests need a Convex deployment (`VITE_CONVEX_URL`); `npm run evidence` starts its own local one. If a check cannot run, report it as NOT RUN, never as passed.
 - Separate pre-existing failures (also present on the base commit) from ones the change introduced; only introduced ones are findings. To check the base commit, use a separate `git worktree` (or a scratch clone), never the working tree.
 
 ## Docs-only changes
