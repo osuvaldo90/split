@@ -15,7 +15,7 @@ npm run build           # TypeScript check + Vite build
 # Testing
 npm test                # Run unit tests (Vitest) once
 npm run test:watch      # Run unit tests in watch mode
-npm run test:e2e        # Run Playwright E2E tests
+npm run test:e2e        # Run Playwright E2E tests (cloud session: run `npx playwright install chromium` first)
 npm run test:all        # Run unit + E2E tests
 
 # Lint
