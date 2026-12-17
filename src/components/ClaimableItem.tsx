@@ -307,7 +307,10 @@ export default function ClaimableItem({
 
       {/* Claimer names */}
       {claimerNames.length > 0 && (
-        <div className="mt-2 text-sm text-gray-600 flex flex-wrap items-center gap-1">
+        <div
+          data-testid="claimer-chips"
+          className="mt-2 text-sm text-gray-600 flex flex-wrap items-center gap-1"
+        >
           {claims.map((c) => {
             const participant = participants.find(
               (p) => p._id === c.participantId,
@@ -349,24 +352,26 @@ export default function ClaimableItem({
               </span>
             );
           })}
-          {canClaim && !hasClaimed && (
-            <span className="ml-1 inline-flex items-center gap-1 text-sm font-medium text-blue-600">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="h-4 w-4"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path
-                  fillRule="evenodd"
-                  d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
-                  clipRule="evenodd"
-                />
-              </svg>
-              Tap to split
-            </span>
-          )}
+        </div>
+      )}
+
+      {/* Split hint: always on its own line below the claimer chips */}
+      {claimerNames.length > 0 && canClaim && !hasClaimed && (
+        <div className="mt-2 flex items-center gap-1 text-sm font-medium text-blue-600">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            className="h-4 w-4"
+            viewBox="0 0 20 20"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              fillRule="evenodd"
+              d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
+              clipRule="evenodd"
+            />
+          </svg>
+          Tap to split
         </div>
       )}
 

@@ -185,4 +185,57 @@ test.describe("Join Flow", () => {
       await guestContext.close();
     }
   });
+
+  test("E2E-09: 'Tap to split' hint is on its own line below claimer chips", async ({
+    browser,
+  }) => {
+    const hostContext = await browser.newContext();
+    const guestContext = await browser.newContext();
+
+    try {
+      // 1. Host creates bill, adds an item and claims it
+      const { page: hostPage, code } = await createBillAsHost(hostContext);
+
+      await hostPage.click('button:has-text("+ Add Item")');
+      await hostPage.fill('input[placeholder="Item name"]', "Nachos");
+      await hostPage.fill('input[inputmode="decimal"]', "12.00");
+      await hostPage.click('button:has-text("Save")');
+      await expect(hostPage.locator("text=Nachos")).toBeVisible();
+      await hostPage.locator("text=Nachos").click();
+      await expect(
+        hostPage
+          .locator(".rounded-lg")
+          .filter({ hasText: "Nachos" })
+          .getByTestId("claimer-chips"),
+      ).toContainText("Host");
+
+      // 2. Guest joins and sees the item already claimed by Host
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`/bill/${code}`);
+      await guestPage.fill("input#join-name", "Dana");
+      await guestPage.click('button:has-text("Join Bill")');
+
+      const nachosItem = guestPage
+        .locator(".rounded-lg")
+        .filter({ hasText: "Nachos" })
+        .filter({ hasText: "Tap to split" });
+      await expect(nachosItem).toBeVisible();
+
+      const chips = nachosItem.getByTestId("claimer-chips");
+      const hint = nachosItem.getByText("Tap to split");
+      await expect(chips).toContainText("Host");
+      await expect(hint).toBeVisible();
+
+      // 3. The hint is not part of the chips row, and sits entirely below it
+      await expect(chips.getByText("Tap to split")).toHaveCount(0);
+      const chipsBox = await chips.boundingBox();
+      const hintBox = await hint.boundingBox();
+      expect(chipsBox).not.toBeNull();
+      expect(hintBox).not.toBeNull();
+      expect(hintBox!.y).toBeGreaterThanOrEqual(chipsBox!.y + chipsBox!.height);
+    } finally {
+      await hostContext.close();
+      await guestContext.close();
+    }
+  });
 });
