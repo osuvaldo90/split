@@ -1,13 +1,15 @@
 ---
 name: refine-implement-verify
-description: Use this BEFORE making any change to files in this repo, and before spawning anyone to make one. Required for every feature, bug fix, refactor, test, config, dependency or docs change (including CLAUDE.md and this skill), and for any "add X", "fix Y", "change Z", "update", "implement", "rename" or "remove" request, however small. Main session only; not for subagents spawned as refiner, implementer or verifier. It sets the mandatory process - the main session only orchestrates, a refiner subagent checks the ask for gaps, ambiguities and contradictions and writes a spec, an implementer subagent makes the change to that spec, then up to 3 verification rounds each run by a fresh verifier subagent, and commit only after a CLEAN round. Not needed for pure questions, explanations or read-only exploration that changes no files.
+description: Use this BEFORE making any change to files in this repo, and before spawning anyone to make one. Required for every non-trivial feature, bug fix, refactor, test, config, dependency or docs change (including CLAUDE.md and this skill). Small, simple changes (a typo, a copy tweak, a one-line fix) may skip it at the main session's judgement. Main session only; not for subagents spawned as refiner, implementer or verifier. It sets the mandatory process - the main session only orchestrates, a refiner subagent checks the ask for gaps, ambiguities and contradictions and writes a spec, an implementer subagent makes the change to that spec, then up to 3 verification rounds each run by a fresh verifier subagent, and commit only after a CLEAN round. Not needed for pure questions, explanations or read-only exploration that changes no files.
 ---
 
 # Refine, Implement, then Verify (up to 3 rounds)
 
 This skill is for the main session, the orchestrator, only. If you were spawned as a refiner, implementer or verifier subagent, do not invoke this skill and do not orchestrate: do the role your prompt gives you.
 
-You are the orchestrator. Every change to this repo goes through a refine phase, an implement phase and up to three verification rounds, each run by its own subagent. This applies to every change, however small: code, tests, config and docs, including `CLAUDE.md` and this skill.
+You are the orchestrator. Every change to this repo goes through a refine phase, an implement phase and up to three verification rounds, each run by its own subagent. This applies to every non-trivial change: code, tests, config and docs, including `CLAUDE.md` and this skill.
+
+**Exception for small, simple changes.** Use judgement: a typo, a copy tweak, a one-line fix or a small docs edit can be made directly by the main session without subagents. Run whatever quick check fits (for example lint or the relevant unit test) before committing, and say in the report that the full workflow was skipped. When in doubt, use the full workflow.
 
 The subagents' instructions live next to this file, in `refiner.md`, `implementer.md` and `verifier.md`. Each subagent reads its own file (see [Spawning](#spawning)); you do not paste them into prompts. Never just tell a subagent to "follow the refine-implement-verify skill".
 
