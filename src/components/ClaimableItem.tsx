@@ -317,17 +317,19 @@ export default function ClaimableItem({
             return (
               <span
                 key={c._id}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs ${
+                className={`inline-flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-xs ${
                   isCurrentUser
                     ? "bg-blue-100 text-blue-700 font-medium"
                     : "bg-gray-200 text-gray-600"
                 }`}
               >
-                {name}
+                <span className="truncate" title={name}>
+                  {name}
+                </span>
                 {isHost && (
                   <button
                     onClick={(e) => handleHostUnclaim(e, c.participantId)}
-                    className="hover:bg-gray-300 rounded-full p-0.5 -mr-1 transition-colors"
+                    className="shrink-0 hover:bg-gray-300 rounded-full p-0.5 -mr-1 transition-colors"
                     aria-label={`Remove ${name}'s claim`}
                   >
                     <svg

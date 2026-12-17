@@ -84,23 +84,26 @@ export default function Summary() {
                 onClick={() => toggleExpand(participant.participantId)}
                 className="w-full p-4 text-left"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-gray-800">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                    <span
+                      className="min-w-0 overflow-hidden text-ellipsis font-semibold text-gray-800"
+                      title={participant.name}
+                    >
                       {participant.name}
                     </span>
                     {isCurrentUser && (
-                      <span className="text-xs bg-blue-500 text-white px-2 py-0.5 rounded-full">
+                      <span className="shrink-0 text-xs bg-blue-500 text-white px-2 py-0.5 rounded-full">
                         You
                       </span>
                     )}
                     {participant.isHost && (
-                      <span className="text-xs bg-gray-500 text-white px-2 py-0.5 rounded-full">
+                      <span className="shrink-0 text-xs bg-gray-500 text-white px-2 py-0.5 rounded-full">
                         Host
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="text-xl font-bold text-gray-900">
                       ${(participant.total / 100).toFixed(2)}
                     </span>
@@ -149,9 +152,9 @@ export default function Summary() {
                       {participant.claimedItems.map((item, index) => (
                         <li
                           key={`${item.itemId}-${index}`}
-                          className="flex justify-between text-sm"
+                          className="flex justify-between gap-2 text-sm"
                         >
-                          <span className="text-gray-700">
+                          <span className="text-gray-700 min-w-0 break-words">
                             {item.itemName}
                             {item.claimCount > 1 && (
                               <span className="text-gray-500 ml-1">
@@ -159,7 +162,7 @@ export default function Summary() {
                               </span>
                             )}
                           </span>
-                          <span className="text-gray-600 font-medium">
+                          <span className="shrink-0 text-gray-600 font-medium">
                             ${(item.sharePrice / 100).toFixed(2)}
                           </span>
                         </li>
