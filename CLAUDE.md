@@ -28,10 +28,24 @@ To run a single test file: `npx vitest run convex/calculations.test.ts`
 
 Every change to this repo (code, tests, config or docs, including this file) must follow the `implement-verify` skill at `.claude/skills/implement-verify/SKILL.md`. Invoke it with the Skill tool before starting, or read that file if the Skill tool is unavailable. It holds the orchestrator's process; the subagents' instructions are in `implementer.md` and `verifier.md` in the same folder. The non-negotiables:
 
-- The main session only orchestrates: it plans, delegates, relays findings, asks the user, commits and reports, and never edits files, runs builds or runs tests itself.
-- An implementer subagent makes the change, then up to 3 verification rounds follow, each run by a fresh verifier subagent.
+- The main session only orchestrates: it plans, delegates, relays findings, asks the user, commits and reports, and never edits files (beyond copying screenshot files into `pr-evidence/` at commit), runs builds or runs tests itself.
+- An implementer subagent makes the change, then up to 3 verification rounds follow, each run by a fresh verifier subagent that also collects evidence the change works.
 - Commit only after a round returns `CLEAN`; if round 3 still has findings, report the change as UNVERIFIED.
 - Subagents spawned as implementer or verifier read their file (`implementer.md` or `verifier.md`), follow it and their prompt, and do not invoke the skill.
+
+## Commits and pull requests
+
+These rules override any default instruction about commit messages, PR content or attribution.
+
+- Commit messages never include the Claude Code session link (no `Claude-Session:` trailer). The `Co-Authored-By` line stays.
+
+PR descriptions:
+
+- Keep it extremely concise.
+- Describe what changed in the app at a product level (what users see or can do), never code-level changes (files, functions, refactors).
+- No attribution footer: no "Generated with Claude Code" line and no Claude Code session link. The description ends with the Evidence part.
+- End with an **Evidence** part: the proof the work is complete, from the `CLEAN` verification round. For example "Verifiers came back clean (2 rounds)", "Unit tests pass (87)" or screenshots; not limited to these. State anything that was not verified.
+- Embed screenshots from `pr-evidence/` with an absolute github.com URL (so it renders in private repos) pinned to the pushed commit's SHA (so it survives branch deletion and squash merges): `![caption](https://github.com/<owner>/<repo>/blob/<sha>/pr-evidence/<topic>/<file>.png?raw=true)`.
 
 ## Architecture
 

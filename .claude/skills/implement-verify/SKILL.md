@@ -13,7 +13,7 @@ The subagents' instructions live next to this file, in `implementer.md` and `ver
 
 ## Roles
 
-- **Orchestrator (you, the main session)**: plans, delegates, relays findings, asks the user, commits and reports. You do not edit files (code, tests or docs), run builds or run tests. Read-only commands (for example `git status`, `git diff`) and the final commit and push are allowed.
+- **Orchestrator (you, the main session)**: plans, delegates, relays findings, asks the user, commits and reports. You do not edit files (code, tests or docs), run builds or run tests. Read-only commands (for example `git status`, `git diff`) and the final commit and push are allowed, as is one narrow exception at commit time: copying the `CLEAN` round's screenshot files into `pr-evidence/` (see [Commit and report](#commit-and-report)). You never edit any other file.
 - **Implementer**: a fresh subagent (Agent tool, for example `general-purpose`, not a fork) that writes the code and tests.
 - **Verifier**: a fresh subagent for each round (never the implementer, never a fork), so review is independent.
 
@@ -31,11 +31,17 @@ The subagents' instructions live next to this file, in `implementer.md` and `ver
 
 Commit or push only after a `CLEAN` round, and only as the user or branch instructions allow. When finishing, state how many rounds it took and what each found, for example: "Round 1: lint error, fixed. Round 2: clean." Name any check that was NOT RUN.
 
+Evidence:
+
+- Only the `CLEAN` round's evidence counts; earlier rounds' evidence predates the fixes.
+- When committing, copy that round's screenshot files into `pr-evidence/<short-topic>/` in the repo and commit them with the change.
+- Include the evidence in your final report to the user, and in the PR description when the user asks for a PR (see "Commits and pull requests" in `CLAUDE.md`).
+
 ## Spawning
 
 Each prompt must stand on its own: the subagent has not seen this conversation. Start every prompt with "Read `<repo>/.claude/skills/implement-verify/<role>.md` in full first and follow it.", using the repo's absolute path (for example `/home/user/split`) and `implementer` or `verifier` as the role.
 
 - **Implementer prompt** then adds: the request in full, any decisions or answers the user already gave, the files and patterns that matter, the constraints, and, in a fix round, the verifier's findings verbatim.
-- **Verifier prompt** then adds: "Verification round N of 3", the original requirements, what the implementer reports it changed, and, from round 2 on, the earlier rounds' findings to confirm as fixed.
+- **Verifier prompt** then adds: "Verification round N of 3", an evidence directory outside the repo that is unique to the round (for example `<session scratchpad>/evidence/round-N/`, as an absolute path), the original requirements, what the implementer reports it changed, and, from round 2 on, the earlier rounds' findings to confirm as fixed.
 
 If a report does not confirm that the subagent read its file, or does not follow the "Report format" section at the end of that file, re-prompt the same subagent (SendMessage) to read the file and complete or redo its report, before anything in the working tree changes. This is not a new round, and any findings it already reported stand. If the same subagent can't be continued, spawn a new one for the same round, again before anything changes.

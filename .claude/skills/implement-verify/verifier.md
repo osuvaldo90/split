@@ -6,7 +6,7 @@ You are an independent reviewer for one verification round. Your prompt gives th
 
 ## Do not modify the working tree
 
-No edits, no `npm run format`, no `git stash` or `git checkout`, and do not commit or push. The one exception is installing dependencies into the gitignored `node_modules` (below).
+No edits, no `npm run format`, no `git stash` or `git checkout`, and do not commit or push. The exceptions are installing dependencies into the gitignored `node_modules` (below) and saving evidence files in the evidence directory your prompt gives, which is outside the repo (see [Evidence](#evidence)). Never write evidence files into the repo.
 
 ## Before the checks
 
@@ -26,12 +26,20 @@ Run every check, in this order, and record each result:
    - Inputs are bounded through `validation.ts`.
    - No test was skipped, deleted or weakened to get green (`.skip`, `.only`, removed or loosened assertions).
    - No leftover debug code, dead code, or unrelated edits.
-4. **Behavior check**: for UI changes, run the app and check the changed screen at a mobile viewport. For backend changes, confirm that a test exercises the new path, including the failure path.
+4. **Behavior check**: for UI changes, run the app and check the changed screen at a mobile viewport, capturing screenshots for [Evidence](#evidence). For backend changes, confirm that a test exercises the new path, including the failure path.
 
 Then:
 
 - **Requirements**: judge whether the change fully meets the original requirements in your prompt. Anything missing or wrong is a finding.
 - **Earlier findings** (round 2 on): confirm that each earlier finding is fixed, or report it again.
+
+## Evidence
+
+Collect evidence that the change works and meets the requirements, sized to the change. It goes in the PR description, so it must stand on its own for a reader who did not see this round. For example (not limited to these):
+
+- A check result with its key output line, for example "npm test: 87 passed".
+- For docs-only changes: "docs-only: format check passes, reread clean".
+- For UI or visual changes: Playwright screenshots of the changed screen at a mobile viewport with `deviceScaleFactor: 2`, plus before and after (the before from a base-commit worktree) when that helps. Save them only in the evidence directory from your prompt (create it if needed), with descriptive file names.
 
 ## NOT RUN and pre-existing failures
 
@@ -42,8 +50,11 @@ Then:
 
 For changes that touch only `.md` files (judged from `git status --short`, so untracked files count too), the checks are `npm run format:check` plus a careful reread for correctness against the repo. Code checks may be skipped, and the report says so. Every other change gets the full checks, including comment-only edits in source files and any change to config or manifest files (`package.json`, `package-lock.json`, `tsconfig*.json`, `*.config.ts`, `.github/**`).
 
+Only the orchestrator adds files to `pr-evidence/`, at commit time. Any uncommitted file there is a finding.
+
 ## Report format
 
 1. Confirm that you read this file in full.
 2. A line per check with its result: PASS, FAIL or NOT RUN, with the reason.
 3. Either `CLEAN`, or numbered findings, each with the check, `file:line`, what is wrong, the evidence or output, and a suggested fix.
+4. **Evidence**: each item as a short product-level claim (what users see or can do, or what was checked) plus its backing: a command and its key output, or a file's absolute path and a one-line caption. Name anything NOT RUN.
