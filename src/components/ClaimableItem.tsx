@@ -273,8 +273,8 @@ export default function ClaimableItem({
         hasClaimed
           ? "bg-blue-50 border-l-4 border-l-blue-500 border-y border-r border-y-blue-200 border-r-blue-200"
           : isUnclaimed
-            ? "bg-gray-50 border border-dashed border-gray-300 opacity-70"
-            : "bg-gray-50 border border-gray-200"
+            ? "bg-yellow-50 border-l-4 border-l-yellow-400 border-y border-r border-y-yellow-200 border-r-yellow-200"
+            : "bg-white border border-gray-200"
       } ${isFlashing ? "ring-2 ring-blue-400 ring-opacity-75" : ""}`}
     >
       <div className="flex justify-between items-center">
@@ -351,12 +351,19 @@ export default function ClaimableItem({
       )}
 
       {/* Unclaimed indicator */}
-      {claimerNames.length === 0 && canClaim && (
-        <div className="mt-2 text-sm text-gray-400 italic">Tap to claim</div>
+      {isUnclaimed && (
+        <div className="mt-2 flex items-center gap-2 text-sm">
+          <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
+            Unclaimed
+          </span>
+          <span className="text-yellow-700">
+            {canClaim ? "Tap to claim" : "Join to claim items"}
+          </span>
+        </div>
       )}
 
-      {/* Not joined indicator */}
-      {!canClaim && (
+      {/* Not joined indicator (claimed items) */}
+      {!isUnclaimed && !canClaim && (
         <div className="mt-2 text-sm text-gray-400 italic">
           Join to claim items
         </div>
