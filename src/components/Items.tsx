@@ -230,11 +230,18 @@ export default function Items() {
                 .map((participant) => (
                   <div
                     key={participant._id}
-                    className="flex items-center gap-1 px-2 py-0.5 bg-gray-100 rounded-full text-sm"
+                    className="flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 bg-gray-100 rounded-full text-sm"
                   >
-                    <span className="font-medium">{participant.name}</span>
+                    <span
+                      className="font-medium truncate"
+                      title={participant.name}
+                    >
+                      {participant.name}
+                    </span>
                     {participant.isHost && (
-                      <span className="text-xs text-gray-500">(host)</span>
+                      <span className="shrink-0 text-xs text-gray-500">
+                        (host)
+                      </span>
                     )}
                   </div>
                 ))}
