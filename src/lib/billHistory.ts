@@ -108,3 +108,15 @@ export function clearBillHistory(): void {
     // Silently fail
   }
 }
+
+/**
+ * Remove a bill from history (e.g. after the host removed you from it).
+ */
+export function removeBillFromHistory(code: string): void {
+  try {
+    const entries = getBillHistory().filter((e) => e.code !== code);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Silently fail
+  }
+}

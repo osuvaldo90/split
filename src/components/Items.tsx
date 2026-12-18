@@ -8,6 +8,7 @@ import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture from "../components/ReceiptCapture";
 import ClaimableItem from "../components/ClaimableItem";
 import ReceiptImageViewer from "../components/ReceiptImageViewer";
+import ParticipantsList from "../components/ParticipantsList";
 import { updateMerchantNameInBillHistory } from "../lib/billHistory";
 import { Context } from "../pages/Session";
 
@@ -220,33 +221,12 @@ export default function Items() {
       <div>
         {/* Who's Here section */}
         {participants && participants.length > 0 && (
-          <div className="mb-3">
-            <h2 className="text-lg font-semibold mb-2">
-              Who's Here ({participants.length})
-            </h2>
-            <div className="flex flex-wrap gap-1.5">
-              {[...participants]
-                .sort((a, b) => a.joinedAt - b.joinedAt)
-                .map((participant) => (
-                  <div
-                    key={participant._id}
-                    className="flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 bg-gray-100 rounded-full text-sm"
-                  >
-                    <span
-                      className="font-medium truncate"
-                      title={participant.name}
-                    >
-                      {participant.name}
-                    </span>
-                    {participant.isHost && (
-                      <span className="shrink-0 text-xs text-gray-500">
-                        (host)
-                      </span>
-                    )}
-                  </div>
-                ))}
-            </div>
-          </div>
+          <ParticipantsList
+            sessionId={session._id}
+            participants={participants}
+            currentParticipantId={currentParticipantId}
+            isHost={isHost}
+          />
         )}
 
         {/* Receipt section */}
