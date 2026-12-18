@@ -15,11 +15,14 @@ npm run build           # TypeScript check + Vite build
 # Testing
 npm test                # Run unit tests (Vitest) once
 npm run test:watch      # Run unit tests in watch mode
-npm run test:e2e        # Run Playwright E2E tests (starts a local Convex backend + Vite, needs Node 22+; reuses a dev server already on :5173; receipt scan mocked via convex/e2eReceipt.ts)
+npm run test:e2e        # Run Playwright E2E tests (starts a local Convex backend + Vite, needs Node 22+; reuses a dev server already on :5173; receipt scan mocked via convex/e2eReceipt.ts; cloud session: run `npx playwright install chromium` first)
 npm run test:all        # Run unit + E2E tests
 
 # Lint
 npm run lint            # Run ESLint
+
+# UI evidence: seed a sample bill on a local backend, take phone-size screenshots
+npm run evidence -- [scenario.ts] [--out <dir>] [--compare <git-ref>] [--keep-running]
 ```
 
 To run a single test file: `npx vitest run convex/calculations.test.ts`
@@ -45,7 +48,7 @@ PR descriptions:
 - Describe what changed in the app at a product level (what users see or can do), never code-level changes (files, functions, refactors).
 - No attribution footer: no "Generated with Claude Code" line and no Claude Code session link. The description ends with the Evidence part.
 - End with an **Evidence** part: the proof the work is complete, from the `CLEAN` verification round. For example "Verifiers came back clean (2 rounds)", "Unit tests pass (87)" or screenshots; not limited to these. State anything that was not verified.
-- Embed screenshots from `pr-evidence/` with an absolute github.com URL (so it renders in private repos) pinned to the pushed commit's SHA (so it survives branch deletion and squash merges): `![caption](https://github.com/<owner>/<repo>/blob/<sha>/pr-evidence/<topic>/<file>.png?raw=true)`.
+- Embed screenshots from `pr-evidence/` with an absolute github.com URL (so it renders in private repos) pinned to the pushed commit's SHA (so it survives branch deletion and squash merges): `![caption](https://github.com/<owner>/<repo>/raw/<sha>/pr-evidence/<topic>/<file>.png)`.
 
 ## Architecture
 

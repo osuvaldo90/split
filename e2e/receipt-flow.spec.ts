@@ -12,7 +12,7 @@ const RECEIPT_FIXTURE = path.join(
 );
 
 test.describe("Receipt Flow", () => {
-  test("E2E-09: host uploads a receipt and its items, merchant and fees are added", async ({
+  test("E2E-11: host uploads a receipt and its items, merchant and fees are added", async ({
     page,
   }) => {
     // Create a bill
