@@ -80,7 +80,11 @@ npm test
 # Run unit tests in watch mode
 npm run test:watch
 
-# Run E2E tests (Playwright)
+# Run E2E tests (Playwright). Starts its own local Convex backend and Vite;
+# needs Node 22+, but no Convex account or ANTHROPIC_API_KEY (receipt scans
+# are mocked). Refuses to start if .env.local points at a cloud deployment.
+# A dev server already running on :5173 is reused as-is, skipping that check:
+# stop it first.
 npm run test:e2e
 
 # Run E2E tests with UI
