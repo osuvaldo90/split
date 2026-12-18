@@ -186,7 +186,7 @@ test.describe("Join Flow", () => {
     }
   });
 
-  test("E2E-09: 'Tap to split' hint is on its own line below claimer chips", async ({
+  test("E2E-12: 'Tap to split' hint is on its own line below claimer chips", async ({
     browser,
   }) => {
     const hostContext = await browser.newContext();
