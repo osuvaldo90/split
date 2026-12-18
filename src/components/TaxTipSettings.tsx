@@ -261,9 +261,9 @@ export default function TaxTipSettings() {
                       onBlur={() => handleFeeBlur(fee._id, "label")}
                       onFocus={(e) => e.target.select()}
                       placeholder="Label"
-                      className="flex-1 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                      className="flex-1 min-w-0 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                     />
-                    <div className="flex items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1">
                       <span className="text-gray-500">$</span>
                       <input
                         type="text"
@@ -284,7 +284,7 @@ export default function TaxTipSettings() {
                     </div>
                     <button
                       onClick={() => handleRemoveFee(fee._id)}
-                      className="p-2 text-gray-400 hover:text-red-500 transition-colors"
+                      className="shrink-0 p-2 text-gray-400 hover:text-red-500 transition-colors"
                       aria-label={`Remove ${fee.label}`}
                     >
                       <svg
@@ -304,10 +304,10 @@ export default function TaxTipSettings() {
                   </>
                 ) : (
                   <>
-                    <span className="flex-1 text-gray-700 text-sm">
+                    <span className="flex-1 min-w-0 break-words text-gray-700 text-sm">
                       {fee.label}
                     </span>
-                    <span className="text-gray-900 font-medium">
+                    <span className="shrink-0 text-gray-900 font-medium">
                       ${(fee.amount / 100).toFixed(2)}
                     </span>
                   </>
