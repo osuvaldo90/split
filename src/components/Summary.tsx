@@ -137,7 +137,7 @@ export default function Summary() {
                   {totalDiscount > 0 && (
                     <>
                       <span className="text-gray-300">|</span>
-                      <span className="text-green-700">
+                      <span>
                         Discount {formatDiscount(participant.discount)}
                       </span>
                     </>

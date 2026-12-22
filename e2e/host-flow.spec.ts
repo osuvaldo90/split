@@ -1,4 +1,11 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+
+/** A card on the Tax & Tip tab, found by its heading. */
+function section(page: Page, title: string) {
+  return page
+    .locator(".rounded-lg")
+    .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+}
 
 test.describe("Host Flow", () => {
   test("E2E-01: can create bill and enter display name", async ({ page }) => {
@@ -144,14 +151,30 @@ test.describe("Host Flow", () => {
 
     // Add a $20 discount, typed as a positive amount
     await page.getByRole("link", { name: "Tax & Tip" }).click();
-    await page.getByRole("button", { name: "+ Add discount" }).click();
-    const amount = page.getByRole("textbox", { name: "Discount amount" });
+    const fees = section(page, "Taxes & Fees");
+    const discounts = section(page, "Discounts");
+    await expect(fees.getByRole("button", { name: "+ Add fee" })).toBeVisible();
+    await discounts.getByRole("button", { name: "+ Add discount" }).click();
+    await expect(discounts.getByPlaceholder("Label")).toBeFocused();
+    const amount = discounts.getByRole("textbox", { name: "Discount amount" });
     await amount.fill("20");
     await amount.blur();
     await expect(amount).toHaveValue("20.00");
-    await expect(
-      page.getByText("Total discounts:").locator(".."),
-    ).toContainText("-$20.00");
+    await expect(discounts.getByText("-$", { exact: true })).toBeVisible();
+    await expect(fees.getByRole("textbox")).toHaveCount(0);
+
+    // The total only shows once the section has a second row
+    const total = page.getByText("Total discounts:").locator("..");
+    await expect(total).toHaveCount(0);
+    await discounts.getByRole("button", { name: "+ Add discount" }).click();
+    await expect(total).toContainText("-$20.00");
+    await expect(page.getByText("Total taxes & fees:")).toHaveCount(0);
+    await discounts
+      .getByRole("button", { name: "Remove Discount" })
+      .last()
+      .click();
+    await expect(total).toHaveCount(0);
+    await expect(amount).toHaveValue("20.00");
 
     // Summary shows the discount as its own entry and in the total
     await page.getByRole("link", { name: "Totals" }).click();
@@ -164,5 +187,48 @@ test.describe("Host Flow", () => {
     await expect(page.getByText("Group Total").locator("..")).toContainText(
       "$30.00",
     );
+  });
+
+  test("E2E-13: guest sees the Discounts section only when there is a discount", async ({
+    page,
+    browser,
+  }) => {
+    await page.goto("/");
+    await page.fill("input#name", "Alice");
+    await page.click('button:has-text("Start Bill")');
+    await expect(page).toHaveURL(/\/bill\/[A-Z0-9]{6}/);
+    const code = page.url().match(/\/bill\/([A-Z0-9]{6})/)![1];
+    await page.getByRole("link", { name: "Tax & Tip" }).click();
+
+    const guestContext = await browser.newContext();
+    try {
+      const guest = await guestContext.newPage();
+      await guest.goto("/");
+      await guest.fill("input#code", code);
+      await expect(guest.getByText("Bill found!")).toBeVisible();
+      await guest.fill("input#name", "Bob");
+      await guest.click('button:has-text("Join Bill")');
+      await guest.getByRole("link", { name: "Tax & Tip" }).click();
+
+      // The host always has the section, the guest doesn't without a discount
+      await expect(section(page, "Discounts")).toBeVisible();
+      await expect(guest.getByText("No taxes or fees added")).toBeVisible();
+      const guestDiscounts = section(guest, "Discounts");
+      await expect(guestDiscounts).toHaveCount(0);
+
+      await page.getByRole("button", { name: "+ Add discount" }).click();
+      const amount = page.getByRole("textbox", { name: "Discount amount" });
+      await amount.fill("20");
+      await amount.blur();
+
+      // The guest sees it read-only, and there are still no fees
+      await expect(guestDiscounts).toContainText("(set by host)");
+      await expect(guestDiscounts).toContainText("-$20.00");
+      await expect(guestDiscounts.getByRole("textbox")).toHaveCount(0);
+      await expect(guestDiscounts.getByRole("button")).toHaveCount(0);
+      await expect(guest.getByText("No taxes or fees added")).toBeVisible();
+    } finally {
+      await guestContext.close();
+    }
   });
 });
