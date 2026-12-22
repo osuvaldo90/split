@@ -32,8 +32,10 @@ export interface ScenarioItem {
 
 export interface ScenarioFee {
   label: string;
-  /** Integer cents. */
+  /** Integer cents, positive for discounts too. */
   amount: number;
+  /** Defaults to "fee". */
+  kind?: "fee" | "discount";
 }
 
 /** Mirrors the app's tip modes (`sessions.updateTip`). */
@@ -46,7 +48,7 @@ export interface ScenarioBill {
   guests?: string[];
   merchant?: string;
   items?: ScenarioItem[];
-  /** Taxes and fees, as on the Tax & Tip tab. */
+  /** Taxes, fees and discounts, as on the Tax & Tip tab. */
   fees?: ScenarioFee[];
   tip?: ScenarioTip;
 }
@@ -269,6 +271,13 @@ export function validateScenario(input: unknown): string[] {
       labels.add(fee.label);
       if (!isCents(fee.amount)) {
         errors.push(`bill.fees[${i}].amount must be integer cents`);
+      }
+      if (
+        fee.kind !== undefined &&
+        fee.kind !== "fee" &&
+        fee.kind !== "discount"
+      ) {
+        errors.push(`bill.fees[${i}].kind must be "fee" or "discount"`);
       }
     }
     const tip = bill.tip;

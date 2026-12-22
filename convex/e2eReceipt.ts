@@ -25,6 +25,7 @@ export const E2E_RECEIPT_RESULT = {
   ],
   subtotal: 34.75,
   fees: [{ label: "Sales Tax", amount: 2.75 }],
+  discounts: [],
   total: 37.5,
   handwritten_tip: null,
 };

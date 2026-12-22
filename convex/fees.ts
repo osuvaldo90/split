@@ -1,5 +1,6 @@
 import { query, mutation } from "./functions";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
+import { feeKind } from "./schema";
 import { validateMoney } from "./validation";
 
 // Max label length for fee labels
@@ -8,18 +9,25 @@ const MAX_FEE_LABEL_LENGTH = 100;
 // Max fees per session for bulk operations
 const MAX_FEES_PER_SESSION = 50;
 
+type FeeKind = Infer<typeof feeKind>;
+
+/** What to call the row in error messages. */
+function kindName(kind: FeeKind | undefined): string {
+  return kind === "discount" ? "Discount" : "Fee";
+}
+
 /**
  * Validate and trim a fee label.
  * Fee labels are the exact text from receipts (e.g., "Philadelphia Liquor Tax").
  */
-function validateFeeLabel(label: string): string {
+function validateFeeLabel(label: string, kind: FeeKind | undefined): string {
   const trimmed = label.trim();
   if (trimmed.length === 0) {
-    throw new ConvexError("Fee label cannot be empty");
+    throw new ConvexError(`${kindName(kind)} label cannot be empty`);
   }
   if (trimmed.length > MAX_FEE_LABEL_LENGTH) {
     throw new ConvexError(
-      `Fee label cannot exceed ${MAX_FEE_LABEL_LENGTH} characters`,
+      `${kindName(kind)} label cannot exceed ${MAX_FEE_LABEL_LENGTH} characters`,
     );
   }
   return trimmed;
@@ -36,13 +44,14 @@ export const listBySession = query({
   },
 });
 
-// Add a fee (host only)
+// Add a fee or whole-bill discount (host only)
 export const add = mutation({
   args: {
     sessionId: v.id("sessions"),
     participantId: v.id("participants"),
     label: v.string(),
     amount: v.number(),
+    kind: v.optional(feeKind),
   },
   handler: async (ctx, args) => {
     // Verify participant exists and is host
@@ -57,19 +66,23 @@ export const add = mutation({
     }
 
     // Validate inputs
-    const validatedLabel = validateFeeLabel(args.label);
-    const validatedAmount = validateMoney(args.amount, "Fee amount");
+    const validatedLabel = validateFeeLabel(args.label, args.kind);
+    const validatedAmount = validateMoney(
+      args.amount,
+      `${kindName(args.kind)} amount`,
+    );
 
     const feeId = await ctx.db.insert("fees", {
       sessionId: args.sessionId,
       label: validatedLabel,
       amount: validatedAmount,
+      kind: args.kind,
     });
     return feeId;
   },
 });
 
-// Bulk add fees (from OCR) - replaces existing fees for the session (host only)
+// Bulk add fees and discounts (from OCR) - replaces the existing ones for the session (host only)
 export const addBulk = mutation({
   args: {
     sessionId: v.id("sessions"),
@@ -78,6 +91,7 @@ export const addBulk = mutation({
       v.object({
         label: v.string(),
         amount: v.number(),
+        kind: v.optional(feeKind),
       }),
     ),
   },
@@ -100,8 +114,9 @@ export const addBulk = mutation({
 
     // Validate all fees before making any changes
     const validatedFees = args.fees.map((fee) => ({
-      label: validateFeeLabel(fee.label),
-      amount: validateMoney(fee.amount, "Fee amount"),
+      label: validateFeeLabel(fee.label, fee.kind),
+      amount: validateMoney(fee.amount, `${kindName(fee.kind)} amount`),
+      kind: fee.kind,
     }));
 
     // Delete all existing fees for this session
@@ -121,6 +136,7 @@ export const addBulk = mutation({
         sessionId: args.sessionId,
         label: fee.label,
         amount: fee.amount,
+        kind: fee.kind,
       });
       feeIds.push(feeId);
     }
@@ -157,10 +173,13 @@ export const update = mutation({
     // Validate and build updates
     const updates: Record<string, unknown> = {};
     if (args.label !== undefined) {
-      updates.label = validateFeeLabel(args.label);
+      updates.label = validateFeeLabel(args.label, fee.kind);
     }
     if (args.amount !== undefined) {
-      updates.amount = validateMoney(args.amount, "Fee amount");
+      updates.amount = validateMoney(
+        args.amount,
+        `${kindName(fee.kind)} amount`,
+      );
     }
 
     await ctx.db.patch(args.feeId, updates);

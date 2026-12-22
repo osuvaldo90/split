@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { useOutletContext } from "react-router";
+import { formatDiscount } from "../lib/money";
 import { Context } from "../pages/Session";
 
 export default function Summary() {
@@ -24,8 +25,13 @@ export default function Summary() {
     );
   }
 
-  const { participants, unclaimedItems, unclaimedTotal, groupSubtotal } =
-    totals;
+  const {
+    participants,
+    unclaimedItems,
+    unclaimedTotal,
+    groupSubtotal,
+    totalDiscount,
+  } = totals;
 
   // Calculate group total
   const groupTotal = participants.reduce((sum, p) => sum + p.total, 0);
@@ -128,6 +134,14 @@ export default function Summary() {
                 {/* Breakdown Row */}
                 <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-gray-600">
                   <span>Items ${(participant.subtotal / 100).toFixed(2)}</span>
+                  {totalDiscount > 0 && (
+                    <>
+                      <span className="text-gray-300">|</span>
+                      <span className="text-green-700">
+                        Discount {formatDiscount(participant.discount)}
+                      </span>
+                    </>
+                  )}
                   <span className="text-gray-300">|</span>
                   <span>
                     Taxes & Fees ${(participant.tax / 100).toFixed(2)}

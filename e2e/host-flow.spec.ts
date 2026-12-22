@@ -120,4 +120,49 @@ test.describe("Host Flow", () => {
     // Use .first() since the value appears in multiple places (main total and breakdown)
     await expect(aliceCard.locator("text=$10.00").first()).toBeVisible();
   });
+
+  test("E2E-12: can add a discount and see it in the summary", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.fill("input#name", "Alice");
+    await page.click('button:has-text("Start Bill")');
+    await expect(page).toHaveURL(/\/bill\/[A-Z0-9]{6}/);
+
+    // Add an item and claim it
+    await page.click('button:has-text("+ Add Item")');
+    await page.fill('input[placeholder="Item name"]', "Steak");
+    await page.fill('input[inputmode="decimal"]', "50.00");
+    await page.click('button:has-text("Save")');
+    await page.locator("text=Steak").click();
+    await expect(
+      page
+        .locator(".rounded-lg")
+        .filter({ hasText: "Steak" })
+        .locator("text=Alice"),
+    ).toBeVisible();
+
+    // Add a $20 discount, typed as a positive amount
+    await page.getByRole("link", { name: "Tax & Tip" }).click();
+    await page.getByRole("button", { name: "+ Add discount" }).click();
+    const amount = page.getByRole("textbox", { name: "Discount amount" });
+    await amount.fill("20");
+    await amount.blur();
+    await expect(amount).toHaveValue("20.00");
+    await expect(
+      page.getByText("Total discounts:").locator(".."),
+    ).toContainText("-$20.00");
+
+    // Summary shows the discount as its own entry and in the total
+    await page.getByRole("link", { name: "Totals" }).click();
+    const aliceCard = page
+      .locator(".rounded-lg.border-2")
+      .filter({ hasText: "Alice" });
+    await expect(aliceCard).toContainText("Discount -$20.00");
+    await expect(aliceCard).toContainText("Taxes & Fees $0.00");
+    await expect(aliceCard.getByText("$30.00", { exact: true })).toBeVisible();
+    await expect(page.getByText("Group Total").locator("..")).toContainText(
+      "$30.00",
+    );
+  });
 });

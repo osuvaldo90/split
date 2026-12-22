@@ -2,7 +2,11 @@ import { useState, useEffect, useRef } from "react";
 import { useMutation } from "../lib/convex";
 import { useOutletContext } from "react-router";
 import { api } from "../../convex/_generated/api";
-import { calculateTipShare } from "../../convex/calculations";
+import {
+  calculateBillDiscount,
+  calculateTipShare,
+} from "../../convex/calculations";
+import { formatDiscount } from "../lib/money";
 import { Context } from "../pages/Session";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 
@@ -99,8 +103,13 @@ export default function TaxTipSettings() {
   const removeFee = useMutation(api.fees.remove);
   const updateTip = useMutation(api.sessions.updateTip);
 
+  // Discounts share the fees table but are listed and summed separately
+  const feeRows = fees.filter((fee) => fee.kind !== "discount");
+  const discountRows = fees.filter((fee) => fee.kind === "discount");
+  const appliedDiscount = calculateBillDiscount(discountRows, groupSubtotal);
+
   // Calculate total fees for preview
-  const totalFees = fees.reduce(
+  const totalFees = feeRows.reduce(
     (sum: number, fee: Doc<"fees">) => sum + fee.amount,
     0,
   );
@@ -153,6 +162,7 @@ export default function TaxTipSettings() {
       });
     } else {
       const amountInCents = Math.round(parseFloat(input.amount) * 100) || 0;
+      handleFeeInputChange(feeId, "amount", (amountInCents / 100).toFixed(2));
       await updateFee({
         feeId,
         participantId: currentParticipantId,
@@ -161,13 +171,14 @@ export default function TaxTipSettings() {
     }
   }
 
-  async function handleAddFee() {
+  async function handleAddFee(kind: "fee" | "discount") {
     if (!currentParticipantId) return;
     const newFeeId = await addFee({
       sessionId: session._id,
       participantId: currentParticipantId,
-      label: "New fee",
+      label: kind === "discount" ? "Discount" : "New fee",
       amount: 0,
+      kind,
     });
     newFeeIdRef.current = newFeeId;
   }
@@ -237,7 +248,8 @@ export default function TaxTipSettings() {
 
         {/* Fee list */}
         <div className="space-y-2">
-          {fees.map((fee: Doc<"fees">) => {
+          {[...feeRows, ...discountRows].map((fee: Doc<"fees">) => {
+            const isDiscount = fee.kind === "discount";
             const input = feeInputs.get(fee._id) || {
               label: fee.label,
               amount: (fee.amount / 100).toFixed(2),
@@ -261,10 +273,16 @@ export default function TaxTipSettings() {
                       onBlur={() => handleFeeBlur(fee._id, "label")}
                       onFocus={(e) => e.target.select()}
                       placeholder="Label"
-                      className="flex-1 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                      className="flex-1 min-w-0 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                     />
                     <div className="flex items-center gap-1">
-                      <span className="text-gray-500">$</span>
+                      <span
+                        className={
+                          isDiscount ? "text-green-700" : "text-gray-500"
+                        }
+                      >
+                        {isDiscount ? "-$" : "$"}
+                      </span>
                       <input
                         type="text"
                         inputMode="decimal"
@@ -279,12 +297,15 @@ export default function TaxTipSettings() {
                         onBlur={() => handleFeeBlur(fee._id, "amount")}
                         onFocus={(e) => e.target.select()}
                         placeholder="0.00"
-                        className="w-20 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                        aria-label={`${fee.label} amount`}
+                        className={`w-20 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm ${
+                          isDiscount ? "text-green-700" : ""
+                        }`}
                       />
                     </div>
                     <button
                       onClick={() => handleRemoveFee(fee._id)}
-                      className="p-2 text-gray-400 hover:text-red-500 transition-colors"
+                      className="shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-400 hover:text-red-500 transition-colors"
                       aria-label={`Remove ${fee.label}`}
                     >
                       <svg
@@ -307,8 +328,14 @@ export default function TaxTipSettings() {
                     <span className="flex-1 text-gray-700 text-sm">
                       {fee.label}
                     </span>
-                    <span className="text-gray-900 font-medium">
-                      ${(fee.amount / 100).toFixed(2)}
+                    <span
+                      className={`font-medium ${
+                        isDiscount ? "text-green-700" : "text-gray-900"
+                      }`}
+                    >
+                      {isDiscount
+                        ? formatDiscount(fee.amount)
+                        : `$${(fee.amount / 100).toFixed(2)}`}
                     </span>
                   </>
                 )}
@@ -316,14 +343,19 @@ export default function TaxTipSettings() {
             );
           })}
 
-          {/* Add fee button (host only) */}
+          {/* Add fee and discount buttons (host only) */}
           {isHost && (
-            <button
-              onClick={handleAddFee}
-              className="w-full py-2 px-3 border-2 border-dashed border-gray-300 text-gray-600 rounded-md hover:border-gray-400 hover:text-gray-700 transition-colors text-sm"
-            >
-              + Add fee
-            </button>
+            <div className="flex gap-2">
+              {(["fee", "discount"] as const).map((kind) => (
+                <button
+                  key={kind}
+                  onClick={() => handleAddFee(kind)}
+                  className="flex-1 min-h-[44px] py-2 px-2 border-2 border-dashed border-gray-300 text-gray-600 rounded-md hover:border-gray-400 hover:text-gray-700 transition-colors text-sm"
+                >
+                  + Add {kind}
+                </button>
+              ))}
+            </div>
           )}
 
           {/* Empty state for non-host */}
@@ -334,15 +366,27 @@ export default function TaxTipSettings() {
           )}
         </div>
 
-        {/* Fees total */}
+        {/* Fees and discounts totals */}
         {fees.length > 0 && (
-          <div className="mt-3 pt-2 border-t border-gray-200">
-            <div className="flex justify-between text-sm">
-              <span className="text-gray-600">Total taxes & fees:</span>
-              <span className="font-medium">
-                ${(totalFees / 100).toFixed(2)}
-              </span>
-            </div>
+          <div className="mt-3 pt-2 border-t border-gray-200 space-y-1">
+            {feeRows.length > 0 && (
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-600">Total taxes & fees:</span>
+                <span className="font-medium">
+                  ${(totalFees / 100).toFixed(2)}
+                </span>
+              </div>
+            )}
+            {discountRows.length > 0 && (
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-600">Total discounts:</span>
+                <span className="font-medium text-green-700">
+                  {formatDiscount(
+                    discountRows.reduce((sum, d) => sum + d.amount, 0),
+                  )}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -464,7 +508,11 @@ export default function TaxTipSettings() {
             <span className="text-xl font-bold text-blue-600">
               $
               {(
-                (groupSubtotal + totalFees + currentGratuity + tipPreview) /
+                (groupSubtotal -
+                  appliedDiscount +
+                  totalFees +
+                  currentGratuity +
+                  tipPreview) /
                 100
               ).toFixed(2)}
             </span>
@@ -474,6 +522,12 @@ export default function TaxTipSettings() {
               <span>Subtotal:</span>
               <span>${(groupSubtotal / 100).toFixed(2)}</span>
             </div>
+            {appliedDiscount > 0 && (
+              <div className="flex justify-between text-green-700">
+                <span>Discount:</span>
+                <span>{formatDiscount(appliedDiscount)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span>Taxes & Fees:</span>
               <span>${(totalFees / 100).toFixed(2)}</span>

@@ -85,17 +85,19 @@ PR descriptions:
 ### Backend (`convex/`)
 
 - `schema.ts` — Data model: `sessions`, `participants`, `items`, `claims`, `fees`
-- `calculations.ts` — Pure tax/tip distribution logic (heavily tested)
+- `fees` table — Taxes, fees and whole-bill discounts (`kind: "discount"`, amount stored positive; missing `kind` = fee). Tips use pre-discount amounts
+- `calculations.ts` — Pure tax/tip/discount distribution logic (heavily tested)
 - `sessions.ts` / `participants.ts` / `items.ts` / `claims.ts` / `fees.ts` — CRUD mutations and queries
 - `actions/parseReceipt.ts` — Calls Claude Vision API with Structured Outputs, confidence threshold 0.7+
+- `receiptNormalizer.ts` — Converts a scan to cents; negative lines become whole-bill discounts
 - `validation.ts` — Input bounds (names ≤100 chars, items ≤200 chars, money ≤$100k)
 
 ### Frontend (`src/`)
 
 - `pages/Home.tsx` — Create/join sessions, local history via `lib/billHistory.ts`
 - `pages/Session.tsx` — Main bill workspace; manages receipt processing state machine
-- `components/Summary.tsx` — Per-person breakdown (subtotal + proportional tax/tip)
-- `components/TaxTipSettings.tsx` — Configure tax/tip (percent of subtotal, percent of total, or fixed)
+- `components/Summary.tsx` — Per-person breakdown (subtotal + proportional discount/tax/tip)
+- `components/TaxTipSettings.tsx` — Configure fees, discounts and tip (tip: percent of subtotal, percent of total, or fixed)
 
 ### Environment Variables
 

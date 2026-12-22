@@ -89,6 +89,18 @@ export function calculateTipShare(
 }
 
 /**
+ * Total whole-bill discount to apply: the sum of the discounts (positive
+ * cents), capped at the bill's items subtotal so items never go below zero.
+ */
+export function calculateBillDiscount(
+  discounts: { amount: number }[],
+  billSubtotal: number,
+): number {
+  const total = discounts.reduce((sum, d) => sum + d.amount, 0);
+  return Math.min(total, billSubtotal);
+}
+
+/**
  * Calculate participant's total (subtotal + tax + tip).
  */
 export function calculateParticipantTotal(
