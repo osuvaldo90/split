@@ -13,10 +13,10 @@ const RECEIPT_VALIDATION_PROMPT = `Analyze this image and determine if it is a r
 First, determine if this image is a receipt.
 
 If it IS a receipt (is_receipt: true):
-- Extract the merchant, items, subtotal, fees, gratuity, and total
+- Extract the merchant, items, subtotal, fees, discounts, gratuity, and total
 - Provide your confidence (0.0 to 1.0) that this is a valid receipt
 - Rules for extraction:
-  - Prices must be numbers (not strings), in dollars (not cents)
+  - Prices must be numbers (not strings), in dollars (not cents), and never negative
   - If a field is unclear or missing, use null
   - fees: Extract ALL tax and fee line items from the receipt as an array
     - Each fee should have:
@@ -30,6 +30,19 @@ If it IS a receipt (is_receipt: true):
       - "Sales Tax", "PA Sales Tax", "Philadelphia Sales Tax"
       - "Liquor Tax", "Philadelphia Liquor Tax", "Alcohol Tax"
       - "Kitchen Appreciation Fee", "Service Fee", "Service Charge"
+  - Discounts (coupons, promos, comps, happy hour prices, "10% off"):
+    - If a discount applies to ONE specific item, subtract it from that item's price and do not list it anywhere else
+      - Example: "Burger 12.00" followed by "Happy Hour -3.00" becomes one item: {"name": "Burger", "price": 9.00, "quantity": 1}
+      - If the item's printed price is already reduced, use it as printed. Do NOT subtract the discount again
+      - An item's price is never below 0 (a fully comped item has price 0)
+      - If the item has quantity > 1, subtract the discount before splitting it
+    - If a discount applies to the whole bill, or you can't tell which item it belongs to, add it to the discounts array
+      - label: The EXACT text from the receipt (e.g., "$20 Coupon", "Loyalty 10% Off")
+      - amount: The dollar amount taken off, as a POSITIVE number (e.g., "-20.00" becomes 20.00)
+      - Never list a discount as an item or a fee
+    - Ignore lines that only restate savings already counted (e.g., "You saved $5.00")
+    - Payments (cash, card, gift card) are not discounts
+    - If there are no whole-bill discounts, return an empty array []
   - IMPORTANT - Split quantity items for bill splitting:
     - If an item has quantity > 1, split it into SEPARATE items with quantity: 1 each
     - Example: "2 Pilsner $13" becomes TWO items: [{"name": "Pilsner", "price": 6.50, "quantity": 1}, {"name": "Pilsner", "price": 6.50, "quantity": 1}]
@@ -102,6 +115,18 @@ const receiptValidationSchema = {
             additionalProperties: false,
           },
         },
+        discounts: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string" },
+              amount: { type: "number" },
+            },
+            required: ["label", "amount"],
+            additionalProperties: false,
+          },
+        },
         total: { type: ["number", "null"] },
         handwritten_tip: {
           type: ["object", "null"],
@@ -120,6 +145,7 @@ const receiptValidationSchema = {
         "items",
         "subtotal",
         "fees",
+        "discounts",
         "total",
         "handwritten_tip",
       ],
@@ -172,6 +198,7 @@ export type ParsedReceipt =
       items: Array<{ name: string; price: number; quantity: number }>;
       subtotal: number | null;
       fees: Array<{ label: string; amount: number }>;
+      discounts: Array<{ label: string; amount: number }>;
       total: number | null;
       handwritten_tip?: HandwrittenTip | null;
     }
@@ -195,6 +222,7 @@ type ReceiptValidationResponse =
         items: Array<{ name: string; price: number; quantity: number }>;
         subtotal: number | null;
         fees: Array<{ label: string; amount: number }>;
+        discounts: Array<{ label: string; amount: number }>;
         total: number | null;
         handwritten_tip: HandwrittenTip | null;
       };

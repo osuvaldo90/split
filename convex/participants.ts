@@ -2,6 +2,7 @@ import { query, mutation } from "./functions";
 import { ConvexError, v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import {
+  calculateBillDiscount,
   calculateItemShare,
   calculateTipShare,
   distributeWithRemainder,
@@ -234,11 +235,14 @@ export const getTotals = query({
       .collect();
 
     // Dual-read fallback: use fees table if present, otherwise legacy tax field
+    // Discount rows don't count as fees, so they never hide the legacy tax
+    const feeRows = feesFromTable.filter((f) => f.kind !== "discount");
+    const discountRows = feesFromTable.filter((f) => f.kind === "discount");
     let fees: { label: string; amount: number }[];
     let totalFees: number;
-    if (feesFromTable.length > 0) {
+    if (feeRows.length > 0) {
       // Use fees from table
-      fees = feesFromTable.map((f) => ({ label: f.label, amount: f.amount }));
+      fees = feeRows.map((f) => ({ label: f.label, amount: f.amount }));
       totalFees = fees.reduce((sum, fee) => sum + fee.amount, 0);
     } else if (session.tax) {
       // Fall back to legacy tax field (existing sessions)
@@ -279,7 +283,14 @@ export const getTotals = query({
       }
     }
 
-    // 6. Calculate tip based on type
+    // Distribute the discount the same way (positive cents, subtracted below)
+    const totalDiscount = calculateBillDiscount(discountRows, billSubtotal);
+    const discountShares = distributeWithRemainder(
+      totalDiscount,
+      allSubtotals,
+    ).slice(0, -1);
+
+    // 6. Calculate tip based on type (always on pre-discount amounts)
     // For percent types, calculate individually; for manual, distribute with remainder
     let tipShares: number[];
     if (tipType === "manual") {
@@ -314,6 +325,7 @@ export const getTotals = query({
         claimedItems: [],
       };
       const tax = feeShares[originalIndex]; // Keep "tax" field name for backward compat
+      const discount = discountShares[originalIndex];
       const tip = tipShares[originalIndex];
 
       return {
@@ -322,8 +334,9 @@ export const getTotals = query({
         isHost: participant.isHost,
         subtotal: data.subtotal,
         tax, // Renamed semantically to "fees" share, but keep field name for UI compat
+        discount, // Share of whole-bill discounts (positive cents)
         tip,
-        total: data.subtotal + tax + tip, // subtotal + fees + tip
+        total: data.subtotal - discount + tax + tip,
         claimedItems: data.claimedItems,
       };
     });
@@ -339,6 +352,7 @@ export const getTotals = query({
       unclaimedItems,
       groupSubtotal,
       totalTax: totalFees, // Keep "totalTax" field name for backward compat
+      totalDiscount, // Applied to the whole bill, after the cap
       tipType,
       tipValue,
       fees, // NEW: Array of fees for UI display

@@ -134,6 +134,15 @@ describe("validateScenario", () => {
     ]);
   });
 
+  it("accepts discounts and rejects unknown fee kinds", () => {
+    const withKind = (kind: string) =>
+      withBill({ fees: [{ label: "Coupon", amount: 500, kind }] });
+    expect(validateScenario(withKind("discount"))).toEqual([]);
+    expect(validateScenario(withKind("coupon"))).toEqual([
+      'bill.fees[0].kind must be "fee" or "discount"',
+    ]);
+  });
+
   it("checks tip modes", () => {
     expect(
       validateScenario(

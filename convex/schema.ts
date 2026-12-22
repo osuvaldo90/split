@@ -16,6 +16,9 @@ export const alertPriority = v.union(
   v.literal("high"),
 );
 
+// Whether a row in the fees table adds to the bill or takes off it
+export const feeKind = v.union(v.literal("fee"), v.literal("discount"));
+
 export default defineSchema({
   // Sessions represent a bill-splitting event
   sessions: defineTable({
@@ -63,11 +66,12 @@ export default defineSchema({
     .index("by_item", ["itemId"]) // Who claimed this item?
     .index("by_participant", ["participantId"]), // What did this person claim?
 
-  // Fees are tax and fee line items (multiple per session)
+  // Fees are tax, fee and whole-bill discount line items (multiple per session)
   fees: defineTable({
     sessionId: v.id("sessions"),
     label: v.string(), // Exact text from receipt (e.g., "Philadelphia Liquor Tax")
-    amount: v.number(), // Amount in cents
+    amount: v.number(), // Amount in cents, positive for discounts too
+    kind: v.optional(feeKind), // Missing means "fee"
   }).index("by_session", ["sessionId"]), // List fees in a session
 
   // --- Operational tables (not session-scoped, so no sessionId) ---

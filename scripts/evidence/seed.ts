@@ -101,6 +101,7 @@ export async function seedBill(
         participantId: hostId,
         label: fee.label,
         amount: fee.amount,
+        ...(fee.kind !== undefined ? { kind: fee.kind } : {}),
       });
     }
 

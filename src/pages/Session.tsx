@@ -256,7 +256,9 @@ export default function Session() {
         <div className="w-[72px] shrink-0" />
       </div>
 
-      <div>
+      {/* Bottom padding keeps the end of each tab clear of the fixed tab bar.
+          Layout's <main> already adds the safe-area inset. */}
+      <div className="pb-16">
         <Outlet
           context={{
             participants,

@@ -4,6 +4,7 @@ import { useOutletContext } from "react-router";
 import { useAction, useMutation } from "../lib/convex";
 import { getErrorMessage, reportError } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
+import { normalizeReceipt } from "../../convex/receiptNormalizer";
 import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture from "../components/ReceiptCapture";
 import ClaimableItem from "../components/ClaimableItem";
@@ -114,12 +115,8 @@ export default function Items() {
         return;
       }
 
-      // Convert prices from dollars to cents and save items directly
-      const itemsInCents = result.items.map((item) => ({
-        name: item.name,
-        price: Math.round(item.price * 100),
-        quantity: item.quantity,
-      }));
+      // Convert dollars to cents (negative lines become discounts)
+      const normalized = normalizeReceipt(result);
 
       if (!currentParticipantId) {
         // Expected (shown to the user, not reported)
@@ -127,7 +124,7 @@ export default function Items() {
       }
       await addBulk({
         sessionId: session._id,
-        items: itemsInCents,
+        items: normalized.items,
         participantId: currentParticipantId,
       });
 
@@ -142,16 +139,12 @@ export default function Items() {
         }
       }
 
-      // Add fees from receipt (convert to cents)
-      if (result.fees && result.fees.length > 0) {
-        const feesInCents = result.fees.map((fee) => ({
-          label: fee.label,
-          amount: Math.round(fee.amount * 100),
-        }));
+      // Add fees and discounts from receipt
+      if (normalized.fees.length > 0) {
         await addBulkFees({
           sessionId: session._id,
           participantId: currentParticipantId,
-          fees: feesInCents,
+          fees: normalized.fees,
         });
       }
 
@@ -403,7 +396,7 @@ export default function Items() {
 
           {/* Items total */}
           {items && items.length > 0 && (
-            <div className="mt-2 mb-20 pt-2 border-t border-gray-200 flex justify-between items-center">
+            <div className="mt-2 pt-2 border-t border-gray-200 flex justify-between items-center">
               <span className="font-medium">Items Total</span>
               <span className="font-semibold">
                 ${(groupSubtotal / 100).toFixed(2)}
