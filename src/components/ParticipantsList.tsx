@@ -9,16 +9,22 @@ interface ParticipantsListProps {
   participants: Doc<"participants">[];
   currentParticipantId: Id<"participants"> | null;
   isHost: boolean;
+  // Host's "Claim for" mode: the placeholder selected, if any
+  claimingForId: Id<"participants"> | null;
+  onClaimingForChange: (participantId: Id<"participants"> | null) => void;
 }
 
 // "Who's Here": everyone on the bill. The host can also add people by name
 // (placeholders until someone joins with that name) and remove anyone but
-// themselves.
+// themselves. Tapping someone they added who hasn't joined yet selects them
+// for "Claim for" mode (see Items.tsx).
 export default function ParticipantsList({
   sessionId,
   participants,
   currentParticipantId,
   isHost,
+  claimingForId,
+  onClaimingForChange,
 }: ParticipantsListProps) {
   const [isAdding, setIsAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -88,6 +94,8 @@ export default function ParticipantsList({
       <div className="flex flex-wrap gap-1.5" data-testid="participants">
         {sorted.map((participant) => {
           const isPlaceholder = participant.addedByHost === true;
+          const canClaimFor = isHost && isPlaceholder;
+          const isSelected = canClaimFor && participant._id === claimingForId;
           const canRemove =
             isHost &&
             !participant.isHost &&
@@ -97,24 +105,56 @@ export default function ParticipantsList({
               key={participant._id}
               data-testid="participant-chip"
               className={`flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-sm ${
-                isPlaceholder
-                  ? "bg-white border border-dashed border-gray-300"
-                  : "bg-gray-100"
+                isSelected
+                  ? "bg-blue-500 border border-blue-500 text-white"
+                  : isPlaceholder
+                    ? "bg-white border border-dashed border-gray-300"
+                    : "bg-gray-100"
               }`}
             >
-              <span
-                className={`font-medium truncate ${isPlaceholder ? "text-gray-600" : ""}`}
-                title={participant.name}
-              >
-                {participant.name}
-              </span>
-              {participant.isHost && (
-                <span className="shrink-0 text-xs text-gray-500">(host)</span>
-              )}
-              {isPlaceholder && (
-                <span className="shrink-0 text-xs text-gray-400 italic">
-                  not joined yet
-                </span>
+              {canClaimFor ? (
+                <button
+                  onClick={() =>
+                    onClaimingForChange(isSelected ? null : participant._id)
+                  }
+                  aria-pressed={isSelected}
+                  title={
+                    isSelected
+                      ? `Stop claiming for ${participant.name}`
+                      : `Claim items for ${participant.name}`
+                  }
+                  className="flex items-center gap-1 min-w-0"
+                >
+                  <span
+                    className={`font-medium truncate ${isSelected ? "" : "text-gray-600"}`}
+                  >
+                    {participant.name}
+                  </span>
+                  <span
+                    className={`shrink-0 text-xs italic ${isSelected ? "text-blue-100" : "text-gray-400"}`}
+                  >
+                    not joined yet
+                  </span>
+                </button>
+              ) : (
+                <>
+                  <span
+                    className={`font-medium truncate ${isPlaceholder ? "text-gray-600" : ""}`}
+                    title={participant.name}
+                  >
+                    {participant.name}
+                  </span>
+                  {participant.isHost && (
+                    <span className="shrink-0 text-xs text-gray-500">
+                      (host)
+                    </span>
+                  )}
+                  {isPlaceholder && (
+                    <span className="shrink-0 text-xs text-gray-400 italic">
+                      not joined yet
+                    </span>
+                  )}
+                </>
               )}
               {canRemove && (
                 <button
@@ -122,7 +162,11 @@ export default function ParticipantsList({
                     setPendingRemovalId(participant._id);
                     setRemoveError(null);
                   }}
-                  className="shrink-0 text-gray-500 hover:bg-gray-300 rounded-full p-1 -mr-1 transition-colors"
+                  className={`shrink-0 rounded-full p-1 -mr-1 transition-colors ${
+                    isSelected
+                      ? "text-white hover:bg-blue-600"
+                      : "text-gray-500 hover:bg-gray-300"
+                  }`}
                   aria-label={`Remove ${participant.name} from bill`}
                 >
                   <svg
@@ -151,6 +195,16 @@ export default function ParticipantsList({
           </button>
         )}
       </div>
+
+      {/* How to claim for people who haven't joined */}
+      {isHost &&
+        !claimingForId &&
+        !isAdding &&
+        participants.some((p) => p.addedByHost === true) && (
+          <p className="mt-1.5 text-xs text-gray-500">
+            Tap someone who hasn't joined yet to claim items for them.
+          </p>
+        )}
 
       {/* Remove confirmation */}
       {isHost && pendingRemoval && (

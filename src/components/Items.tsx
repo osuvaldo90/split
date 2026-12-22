@@ -75,6 +75,18 @@ export default function Items() {
 
   const [showReceiptImage, setShowReceiptImage] = useState(false);
 
+  // Host's "Claim for" mode: item taps claim for this person (someone the
+  // host added who hasn't joined yet). It ends by itself when they are
+  // removed or someone takes over their spot, and when leaving this tab.
+  const [claimingForId, setClaimingForId] = useState<Id<"participants"> | null>(
+    null,
+  );
+  const claimingFor = isHost
+    ? (participants?.find(
+        (p) => p._id === claimingForId && p.addedByHost === true,
+      ) ?? null)
+    : null;
+
   // Parse receipt action and mutations for saving items directly
   const parseReceipt = useAction(api.actions.parseReceipt.parseReceipt);
   const addBulk = useMutation(api.items.addBulk);
@@ -226,6 +238,8 @@ export default function Items() {
             participants={participants}
             currentParticipantId={currentParticipantId}
             isHost={isHost}
+            claimingForId={claimingFor?._id ?? null}
+            onClaimingForChange={setClaimingForId}
           />
         )}
 
@@ -334,6 +348,28 @@ export default function Items() {
               {session.merchant ? session.merchant : null}
             </div>
           </div>
+          {/* Claim-for banner */}
+          {claimingFor && (
+            <div
+              role="status"
+              className="mb-2 flex items-center gap-2 p-3 bg-blue-500 text-white rounded-lg"
+            >
+              <p className="flex-1 min-w-0 text-sm">
+                <span className="block truncate font-semibold">
+                  Claiming for {claimingFor.name}
+                </span>
+                <span className="block break-words text-blue-100">
+                  Tap items to claim them for {claimingFor.name}.
+                </span>
+              </p>
+              <button
+                onClick={() => setClaimingForId(null)}
+                className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors"
+              >
+                Done
+              </button>
+            </div>
+          )}
           <div className="space-y-1">
             {items?.map((item) => (
               <ClaimableItem
@@ -343,6 +379,7 @@ export default function Items() {
                 participants={participants ?? []}
                 currentParticipantId={currentParticipantId}
                 isHost={isHost}
+                claimingFor={claimingFor}
               />
             ))}
           </div>

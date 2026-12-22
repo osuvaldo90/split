@@ -12,6 +12,8 @@ interface ClaimableItemProps {
   participants: Doc<"participants">[];
   currentParticipantId: Id<"participants"> | null;
   isHost: boolean;
+  // Host's "Claim for" mode: taps claim/unclaim for this person instead
+  claimingFor?: { _id: Id<"participants">; name: string } | null;
   // Draft mode props - item is local only, not in DB yet
   isDraft?: boolean;
   onDraftSave?: (name: string, price: number, quantity: number) => void;
@@ -25,15 +27,20 @@ export default function ClaimableItem({
   participants,
   currentParticipantId,
   isHost,
+  claimingFor = null,
   isDraft = false,
   onDraftSave,
   onDraftCancel,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   onDraftChange: _onDraftChange,
 }: ClaimableItemProps) {
-  // Check if current user has claimed this item
-  const hasClaimed = currentParticipantId
-    ? claims.some((c) => c.participantId === currentParticipantId)
+  // Who a tap claims for: the current user, or the person the host is
+  // claiming for
+  const actingParticipantId = claimingFor?._id ?? currentParticipantId;
+
+  // Check if that person has claimed this item
+  const hasClaimed = actingParticipantId
+    ? claims.some((c) => c.participantId === actingParticipantId)
     : false;
 
   // Edit mode state (drafts always start in edit mode, new items with empty name auto-enter edit mode)
@@ -87,19 +94,21 @@ export default function ClaimableItem({
 
   // Handle tap to toggle claim (disabled for drafts)
   function handleTap() {
-    if (!currentParticipantId || isEditing || isDraft) return;
+    if (!currentParticipantId || !actingParticipantId || isEditing || isDraft)
+      return;
 
     if (hasClaimed) {
       unclaimItem({
         itemId: item._id,
-        participantId: currentParticipantId,
+        participantId: actingParticipantId,
         callerParticipantId: currentParticipantId,
       });
     } else {
       claimItem({
         sessionId: item.sessionId,
         itemId: item._id,
-        participantId: currentParticipantId,
+        participantId: actingParticipantId,
+        callerParticipantId: currentParticipantId,
       });
     }
   }
@@ -316,7 +325,8 @@ export default function ClaimableItem({
               (p) => p._id === c.participantId,
             );
             const name = participant?.name ?? "Unknown";
-            const isCurrentUser = c.participantId === currentParticipantId;
+            // Highlight whoever a tap acts for (you, or the claim-for person)
+            const isCurrentUser = c.participantId === actingParticipantId;
             return (
               <span
                 key={c._id}
@@ -360,7 +370,7 @@ export default function ClaimableItem({
         <div className="mt-2 flex items-center gap-1 text-sm font-medium text-blue-600">
           <svg
             xmlns="http://www.w3.org/2000/svg"
-            className="h-4 w-4"
+            className="h-4 w-4 shrink-0"
             viewBox="0 0 20 20"
             fill="currentColor"
             aria-hidden="true"
@@ -371,7 +381,11 @@ export default function ClaimableItem({
               clipRule="evenodd"
             />
           </svg>
-          Tap to split
+          <span className="min-w-0 break-words">
+            {claimingFor
+              ? `Tap to split with ${claimingFor.name}`
+              : "Tap to split"}
+          </span>
         </div>
       )}
 
@@ -381,7 +395,7 @@ export default function ClaimableItem({
           {canClaim && (
             <svg
               xmlns="http://www.w3.org/2000/svg"
-              className="h-4 w-4"
+              className="h-4 w-4 shrink-0"
               viewBox="0 0 20 20"
               fill="currentColor"
               aria-hidden="true"
@@ -393,7 +407,13 @@ export default function ClaimableItem({
               />
             </svg>
           )}
-          {canClaim ? "Tap to claim" : "Join to claim items"}
+          <span className="min-w-0 break-words">
+            {!canClaim
+              ? "Join to claim items"
+              : claimingFor
+                ? `Tap to claim for ${claimingFor.name}`
+                : "Tap to claim"}
+          </span>
         </div>
       )}
 

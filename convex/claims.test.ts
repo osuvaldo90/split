@@ -35,6 +35,7 @@ describe("claims authorization", () => {
         sessionId,
         itemId,
         participantId,
+        callerParticipantId: participantId,
       });
 
       // Verify: Claim was created
@@ -92,6 +93,7 @@ describe("claims authorization", () => {
           sessionId,
           itemId,
           participantId: otherParticipantId,
+          callerParticipantId: otherParticipantId,
         }),
       ).rejects.toThrow("Not authorized to claim items in this session");
     });
@@ -144,6 +146,7 @@ describe("claims authorization", () => {
           sessionId,
           itemId,
           participantId: otherParticipantId,
+          callerParticipantId: otherParticipantId,
         }),
       ).rejects.toThrow("Not authorized to claim items in this session");
     });
@@ -178,11 +181,13 @@ describe("claims authorization", () => {
         sessionId,
         itemId,
         participantId,
+        callerParticipantId: participantId,
       });
       const claimId2 = await t.mutation(api.claims.claim, {
         sessionId,
         itemId,
         participantId,
+        callerParticipantId: participantId,
       });
 
       // Verify: Same claim ID returned (idempotent)
@@ -530,5 +535,202 @@ describe("claims authorization", () => {
         }),
       ).rejects.toThrow("Host not in this session");
     });
+  });
+});
+
+describe("claiming for someone else", () => {
+  async function setup() {
+    const t = convexTest(schema);
+    const { sessionId, hostParticipantId } = await t.mutation(
+      api.sessions.create,
+      { hostName: "Host" },
+    );
+    const placeholderId = await t.mutation(api.participants.addByHost, {
+      sessionId,
+      name: "Alice",
+      hostParticipantId,
+    });
+    const guestId = await t.mutation(api.participants.join, {
+      sessionId,
+      name: "Guest",
+    });
+    const itemId = await t.mutation(api.items.add, {
+      sessionId,
+      participantId: hostParticipantId,
+      name: "Pizza",
+      price: 1500,
+    });
+    return { t, sessionId, hostParticipantId, placeholderId, guestId, itemId };
+  }
+
+  it("allows claiming for yourself", async () => {
+    const { t, sessionId, guestId, itemId } = await setup();
+    await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId,
+      participantId: guestId,
+      callerParticipantId: guestId,
+    });
+    const claims = await t.query(api.claims.getByItem, { itemId });
+    expect(claims.map((c) => c.participantId)).toEqual([guestId]);
+  });
+
+  it("allows the host to claim for a person they added", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, itemId } =
+      await setup();
+    await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId,
+      participantId: placeholderId,
+      callerParticipantId: hostParticipantId,
+    });
+    const claims = await t.query(api.claims.getByItem, { itemId });
+    expect(claims.map((c) => c.participantId)).toEqual([placeholderId]);
+  });
+
+  it("rejects the host claiming for a self-joined participant", async () => {
+    const { t, sessionId, hostParticipantId, guestId, itemId } = await setup();
+    await expect(
+      t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId: guestId,
+        callerParticipantId: hostParticipantId,
+      }),
+    ).rejects.toThrow("Not authorized to claim for this participant");
+  });
+
+  it("rejects the host claiming for a placeholder that was taken over", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, itemId } =
+      await setup();
+    await t.mutation(api.participants.join, { sessionId, name: "Alice" });
+    await expect(
+      t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId: placeholderId,
+        callerParticipantId: hostParticipantId,
+      }),
+    ).rejects.toThrow("Not authorized to claim for this participant");
+  });
+
+  it("rejects a guest claiming for someone else, even a placeholder", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, guestId, itemId } =
+      await setup();
+    for (const participantId of [placeholderId, hostParticipantId]) {
+      await expect(
+        t.mutation(api.claims.claim, {
+          sessionId,
+          itemId,
+          participantId,
+          callerParticipantId: guestId,
+        }),
+      ).rejects.toThrow("Not authorized to claim for this participant");
+    }
+    expect(await t.query(api.claims.getByItem, { itemId })).toHaveLength(0);
+  });
+
+  it("rejects a host of another session claiming for a placeholder", async () => {
+    const { t, sessionId, placeholderId, itemId } = await setup();
+    const other = await t.mutation(api.sessions.create, { hostName: "Other" });
+    await expect(
+      t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId: placeholderId,
+        callerParticipantId: other.hostParticipantId,
+      }),
+    ).rejects.toThrow("Not authorized to claim items in this session");
+  });
+
+  it("rejects claiming an item from another session", async () => {
+    const { t, sessionId, guestId } = await setup();
+    const other = await t.mutation(api.sessions.create, { hostName: "Other" });
+    const otherItemId = await t.mutation(api.items.add, {
+      sessionId: other.sessionId,
+      participantId: other.hostParticipantId,
+      name: "Soda",
+      price: 300,
+    });
+    await expect(
+      t.mutation(api.claims.claim, {
+        sessionId,
+        itemId: otherItemId,
+        participantId: guestId,
+        callerParticipantId: guestId,
+      }),
+    ).rejects.toThrow("Item not found");
+  });
+
+  it("rejects a removed caller", async () => {
+    const { t, sessionId, hostParticipantId, guestId, itemId } = await setup();
+    await t.mutation(api.participants.remove, {
+      participantId: guestId,
+      hostParticipantId,
+    });
+    await expect(
+      t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId: guestId,
+        callerParticipantId: guestId,
+      }),
+    ).rejects.toThrow("Not authorized to claim items in this session");
+  });
+
+  it("lets the host unclaim for a placeholder", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, itemId } =
+      await setup();
+    await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId,
+      participantId: placeholderId,
+      callerParticipantId: hostParticipantId,
+    });
+    await t.mutation(api.claims.unclaim, {
+      itemId,
+      participantId: placeholderId,
+      callerParticipantId: hostParticipantId,
+    });
+    expect(await t.query(api.claims.getByItem, { itemId })).toHaveLength(0);
+  });
+
+  it("rejects a guest unclaiming for a placeholder", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, guestId, itemId } =
+      await setup();
+    await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId,
+      participantId: placeholderId,
+      callerParticipantId: hostParticipantId,
+    });
+    await expect(
+      t.mutation(api.claims.unclaim, {
+        itemId,
+        participantId: placeholderId,
+        callerParticipantId: guestId,
+      }),
+    ).rejects.toThrow("Not authorized to unclaim for this participant");
+    expect(await t.query(api.claims.getByItem, { itemId })).toHaveLength(1);
+  });
+
+  it("rejects a host of another session unclaiming", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, itemId } =
+      await setup();
+    await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId,
+      participantId: placeholderId,
+      callerParticipantId: hostParticipantId,
+    });
+    const other = await t.mutation(api.sessions.create, { hostName: "Other" });
+    await expect(
+      t.mutation(api.claims.unclaim, {
+        itemId,
+        participantId: placeholderId,
+        callerParticipantId: other.hostParticipantId,
+      }),
+    ).rejects.toThrow("Not authorized to unclaim for this participant");
+    expect(await t.query(api.claims.getByItem, { itemId })).toHaveLength(1);
   });
 });

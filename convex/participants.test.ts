@@ -102,6 +102,7 @@ describe("participants.join take-over of host-added participants", () => {
       sessionId,
       itemId,
       participantId: placeholderId,
+      callerParticipantId: hostParticipantId,
     });
 
     const joinedId = await t.mutation(api.participants.join, {
@@ -191,11 +192,13 @@ describe("participants.remove", () => {
       sessionId,
       itemId,
       participantId: guestId,
+      callerParticipantId: guestId,
     });
     await t.mutation(api.claims.claim, {
       sessionId,
       itemId,
       participantId: hostParticipantId,
+      callerParticipantId: hostParticipantId,
     });
 
     await t.mutation(api.participants.remove, {
@@ -320,6 +323,7 @@ describe("participants.remove", () => {
         sessionId,
         itemId,
         participantId: guestId,
+        callerParticipantId: guestId,
       }),
     ).rejects.toThrow("Not authorized");
     await expect(

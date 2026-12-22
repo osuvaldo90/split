@@ -131,4 +131,93 @@ test.describe("Host manages participants", () => {
       await guestContext.close();
     }
   });
+
+  test("host claims items for a person who hasn't joined yet", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      // Host adds two items and Alice
+      for (const [name, price] of [
+        ["Pizza", "15.00"],
+        ["Salad", "9.00"],
+      ]) {
+        await host.page.click('button:has-text("+ Add Item")');
+        await host.page.fill('input[placeholder="Item name"]', name);
+        await host.page.fill('input[inputmode="decimal"]', price);
+        await host.page.click('button:has-text("Save")');
+        await expect(host.page.locator(`text=${name}`)).toBeVisible();
+      }
+      await host.page.click('button:has-text("+ Add person")');
+      await host.page.fill('input[aria-label="Person\'s name"]', "Alice");
+      await host.page.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(chip(host.page, "Alice")).toBeVisible();
+      await host.page.getByRole("button", { name: "Done" }).click();
+
+      // Host selects Alice: Claim-for mode starts
+      const aliceToggle = chip(host.page, "Alice").locator(
+        "button[aria-pressed]",
+      );
+      await aliceToggle.click();
+      await expect(aliceToggle).toHaveAttribute("aria-pressed", "true");
+      const banner = host.page
+        .getByRole("status")
+        .filter({ hasText: "Claiming for Alice" });
+      await expect(banner).toBeVisible();
+
+      // Tapping Pizza claims it for Alice, not the host
+      const pizza = host.page
+        .locator(".rounded-lg")
+        .filter({ hasText: "Pizza" });
+      await expect(pizza).toContainText("Tap to claim for Alice");
+      await pizza.click();
+      await expect(pizza.getByTestId("claimer-chips")).toHaveText("Alice");
+
+      // Tapping Salad twice claims then unclaims it for Alice
+      const salad = host.page
+        .locator(".rounded-lg")
+        .filter({ hasText: "Salad" });
+      await salad.click();
+      await expect(salad.getByTestId("claimer-chips")).toHaveText("Alice");
+      await salad.click();
+      await expect(salad.getByTestId("claimer-chips")).toHaveCount(0);
+
+      // Done ends the mode; taps claim for the host again
+      await banner.getByRole("button", { name: "Done" }).click();
+      await expect(banner).toHaveCount(0);
+      await expect(aliceToggle).toHaveAttribute("aria-pressed", "false");
+      await expect(salad).toContainText("Tap to claim");
+      await expect(salad).not.toContainText("for Alice");
+
+      // Re-entering and tapping the chip again also ends it
+      await aliceToggle.click();
+      await expect(banner).toBeVisible();
+      await aliceToggle.click();
+      await expect(banner).toHaveCount(0);
+
+      // Alice joins: the Pizza is already hers
+      await aliceToggle.click();
+      await expect(banner).toBeVisible();
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`/bill/${host.code}`);
+      await guestPage.fill("input#join-name", "Alice");
+      await guestPage.click('button:has-text("Join Bill")');
+      const guestPizza = guestPage
+        .locator(".rounded-lg")
+        .filter({ hasText: "Pizza" });
+      await expect(guestPizza.getByTestId("claimer-chips")).toHaveText("Alice");
+      await expect(guestPizza).toHaveClass(/bg-blue-50/);
+
+      // Her taking over the spot ends the host's Claim-for mode
+      await expect(banner).toHaveCount(0);
+      await expect(
+        chip(host.page, "Alice").locator("button[aria-pressed]"),
+      ).toHaveCount(0);
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
 });

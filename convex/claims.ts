@@ -36,18 +36,40 @@ export const getByParticipant = query({
   },
 });
 
-// Claim an item
+// Claim an item, for yourself or (host only) for a person the host added
+// who hasn't joined yet
 export const claim = mutation({
   args: {
     sessionId: v.id("sessions"),
     itemId: v.id("items"),
-    participantId: v.id("participants"),
+    participantId: v.id("participants"), // Who the claim is for
+    callerParticipantId: v.id("participants"), // Who is making it
   },
   handler: async (ctx, args) => {
-    // Verify participant exists and belongs to this session
+    // Verify participant and caller exist and belong to this session
     const participant = await ctx.db.get(args.participantId);
-    if (!participant || participant.sessionId !== args.sessionId) {
+    const caller = await ctx.db.get(args.callerParticipantId);
+    if (
+      !participant ||
+      participant.sessionId !== args.sessionId ||
+      !caller ||
+      caller.sessionId !== args.sessionId
+    ) {
       throw new ConvexError("Not authorized to claim items in this session");
+    }
+
+    // Claiming for someone else: only the host, only for a placeholder
+    if (
+      caller._id !== participant._id &&
+      !(caller.isHost && participant.addedByHost === true)
+    ) {
+      throw new ConvexError("Not authorized to claim for this participant");
+    }
+
+    // Verify the item is in this session
+    const item = await ctx.db.get(args.itemId);
+    if (!item || item.sessionId !== args.sessionId) {
+      throw new ConvexError("Item not found");
     }
 
     // Check if already claimed by this participant
@@ -83,7 +105,14 @@ export const unclaim = mutation({
       throw new ConvexError("Caller participant not found");
     }
 
+    // Caller must be in the item's session (a deleted item has no claims)
+    const item = await ctx.db.get(args.itemId);
+    if (item && item.sessionId !== callerParticipant.sessionId) {
+      throw new ConvexError("Not authorized to unclaim for this participant");
+    }
+
     // Check authorization: caller is unclaiming self OR caller is host
+    // (the host can unclaim for anyone, including people they added)
     const isUnclaimingSelf = args.callerParticipantId === args.participantId;
     const isHost = callerParticipant.isHost === true;
 
