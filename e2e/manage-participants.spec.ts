@@ -220,4 +220,70 @@ test.describe("Host manages participants", () => {
       await guestContext.close();
     }
   });
+
+  test("Claim-for banner stays pinned below the header on a phone", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 375, height: 667 },
+    });
+    const page = await context.newPage();
+
+    try {
+      await page.goto("/");
+      await page.fill("input#name", "Host");
+      await page.click('button:has-text("Start Bill")');
+      await expect(page.locator("text=Who's Here")).toBeVisible();
+
+      // A list long enough to scroll
+      for (let i = 1; i <= 12; i++) {
+        await page.click('button:has-text("+ Add Item")');
+        await page.fill('input[placeholder="Item name"]', `Dish ${i}`);
+        await page.fill('input[inputmode="decimal"]', "5.00");
+        await page.click('button:has-text("Save")');
+        await expect(
+          page.getByText(`Dish ${i}`, { exact: true }),
+        ).toBeVisible();
+      }
+
+      await page.click('button:has-text("+ Add person")');
+      await page.fill('input[aria-label="Person\'s name"]', "Alice");
+      await page.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(chip(page, "Alice")).toBeVisible();
+      await page.getByRole("button", { name: "Done" }).click();
+      await chip(page, "Alice").locator("button[aria-pressed]").click();
+
+      const banner = page.getByTestId("claim-for-banner");
+      await expect(banner).toBeVisible();
+
+      // Scroll to the bottom of the list
+      await page.evaluate(() =>
+        window.scrollTo(0, document.documentElement.scrollHeight),
+      );
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY))
+        .toBeGreaterThan(300);
+
+      // The banner is still on screen, right below the sticky header
+      await expect(banner).toBeInViewport();
+      const header = page.locator(".sticky.top-0").first();
+      const headerBox = (await header.boundingBox())!;
+      const bannerBox = (await banner.boundingBox())!;
+      expect(bannerBox.y).toBeGreaterThanOrEqual(
+        headerBox.y + headerBox.height - 1,
+      );
+      expect(bannerBox.y).toBeLessThan(headerBox.y + headerBox.height + 8);
+
+      // The last item can still be claimed for Alice from down here
+      const last = page.locator(".rounded-lg").filter({ hasText: "Dish 12" });
+      await last.click();
+      await expect(last.getByTestId("claimer-chips")).toHaveText("Alice");
+
+      // And Done is still tappable
+      await banner.getByRole("button", { name: "Done" }).click();
+      await expect(banner).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
 });

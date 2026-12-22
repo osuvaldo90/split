@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useParams, Link, Outlet, useNavigate } from "react-router";
 import { useQuery } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
@@ -112,6 +112,18 @@ export default function Session() {
 
   // Copy code state
   const [copied, setCopied] = useState(false);
+
+  // Height of the sticky header, so content pinned below it (the Items tab's
+  // "Claiming for" banner) can use top: var(--session-header-height)
+  const [headerHeight, setHeaderHeight] = useState<number | null>(null);
+  const headerRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const update = () => setHeaderHeight(el.getBoundingClientRect().height);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   // Track join notifications
   const [joinToasts, setJoinToasts] = useState<
@@ -245,7 +257,15 @@ export default function Session() {
   }
 
   return (
-    <div>
+    <div
+      style={
+        headerHeight !== null
+          ? ({
+              "--session-header-height": `${headerHeight}px`,
+            } as React.CSSProperties)
+          : undefined
+      }
+    >
       {/* Join notifications */}
       {joinToasts.slice(0, 1).map((toast) => (
         <JoinToast
@@ -256,7 +276,10 @@ export default function Session() {
       ))}
 
       {/* Session Header */}
-      <div className="sticky top-0 z-10 w-full bg-blue-50 border-b border-blue-100 flex items-center">
+      <div
+        ref={headerRef}
+        className="sticky top-0 z-10 w-full bg-blue-50 border-b border-blue-100 flex items-center"
+      >
         {/* Back button */}
         <Link
           to="/"

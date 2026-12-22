@@ -348,26 +348,30 @@ export default function Items() {
               {session.merchant ? session.merchant : null}
             </div>
           </div>
-          {/* Claim-for banner */}
+          {/* Claim-for banner, pinned below the sticky header while the
+              item list scrolls */}
           {claimingFor && (
-            <div
-              role="status"
-              className="mb-2 flex items-center gap-2 p-3 bg-blue-500 text-white rounded-lg"
-            >
-              <p className="flex-1 min-w-0 text-sm">
-                <span className="block truncate font-semibold">
-                  Claiming for {claimingFor.name}
-                </span>
-                <span className="block break-words text-blue-100">
-                  Tap items to claim them for {claimingFor.name}.
-                </span>
-              </p>
-              <button
-                onClick={() => setClaimingForId(null)}
-                className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors"
+            <div className="sticky top-[var(--session-header-height,84px)] z-[5] -mx-4 px-4 pt-1 pb-2 bg-white">
+              <div
+                role="status"
+                data-testid="claim-for-banner"
+                className="flex items-center gap-2 p-3 bg-blue-500 text-white rounded-lg shadow-md"
               >
-                Done
-              </button>
+                <p className="flex-1 min-w-0 text-sm">
+                  <span className="block truncate font-semibold">
+                    Claiming for {claimingFor.name}
+                  </span>
+                  <span className="block break-words text-blue-100">
+                    Tap items to claim them for {claimingFor.name}.
+                  </span>
+                </p>
+                <button
+                  onClick={() => setClaimingForId(null)}
+                  className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           )}
           <div className="space-y-1">
