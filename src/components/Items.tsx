@@ -9,6 +9,7 @@ import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture from "../components/ReceiptCapture";
 import ClaimableItem from "../components/ClaimableItem";
 import ReceiptImageViewer from "../components/ReceiptImageViewer";
+import ParticipantsList from "../components/ParticipantsList";
 import { updateMerchantNameInBillHistory } from "../lib/billHistory";
 import { Context } from "../pages/Session";
 
@@ -74,6 +75,18 @@ export default function Items() {
   });
 
   const [showReceiptImage, setShowReceiptImage] = useState(false);
+
+  // Host's "Claim for" mode: item taps claim for this person (someone the
+  // host added who hasn't joined yet). It ends by itself when they are
+  // removed or someone takes over their spot, and when leaving this tab.
+  const [claimingForId, setClaimingForId] = useState<Id<"participants"> | null>(
+    null,
+  );
+  const claimingFor = isHost
+    ? (participants?.find(
+        (p) => p._id === claimingForId && p.addedByHost === true,
+      ) ?? null)
+    : null;
 
   // Parse receipt action and mutations for saving items directly
   const parseReceipt = useAction(api.actions.parseReceipt.parseReceipt);
@@ -213,33 +226,14 @@ export default function Items() {
       <div>
         {/* Who's Here section */}
         {participants && participants.length > 0 && (
-          <div className="mb-3">
-            <h2 className="text-lg font-semibold mb-2">
-              Who's Here ({participants.length})
-            </h2>
-            <div className="flex flex-wrap gap-1.5">
-              {[...participants]
-                .sort((a, b) => a.joinedAt - b.joinedAt)
-                .map((participant) => (
-                  <div
-                    key={participant._id}
-                    className="flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 bg-gray-100 rounded-full text-sm"
-                  >
-                    <span
-                      className="font-medium truncate"
-                      title={participant.name}
-                    >
-                      {participant.name}
-                    </span>
-                    {participant.isHost && (
-                      <span className="shrink-0 text-xs text-gray-500">
-                        (host)
-                      </span>
-                    )}
-                  </div>
-                ))}
-            </div>
-          </div>
+          <ParticipantsList
+            sessionId={session._id}
+            participants={participants}
+            currentParticipantId={currentParticipantId}
+            isHost={isHost}
+            claimingForId={claimingFor?._id ?? null}
+            onClaimingForChange={setClaimingForId}
+          />
         )}
 
         {/* Receipt section */}
@@ -347,6 +341,32 @@ export default function Items() {
               {session.merchant ? session.merchant : null}
             </div>
           </div>
+          {/* Claim-for banner, pinned below the sticky header while the
+              item list scrolls */}
+          {claimingFor && (
+            <div className="sticky top-[var(--session-header-height,84px)] z-[5] -mx-4 px-4 pt-1 pb-2 bg-white">
+              <div
+                role="status"
+                data-testid="claim-for-banner"
+                className="flex items-center gap-2 p-3 bg-blue-500 text-white rounded-lg shadow-md"
+              >
+                <p className="flex-1 min-w-0 text-sm">
+                  <span className="block truncate font-semibold">
+                    Claiming for {claimingFor.name}
+                  </span>
+                  <span className="block break-words text-blue-100">
+                    Tap items to claim them for {claimingFor.name}.
+                  </span>
+                </p>
+                <button
+                  onClick={() => setClaimingForId(null)}
+                  className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
           <div className="space-y-1">
             {items?.map((item) => (
               <ClaimableItem
@@ -356,6 +376,7 @@ export default function Items() {
                 participants={participants ?? []}
                 currentParticipantId={currentParticipantId}
                 isHost={isHost}
+                claimingFor={claimingFor}
               />
             ))}
           </div>

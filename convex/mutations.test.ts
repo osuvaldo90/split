@@ -228,12 +228,14 @@ describe("claim idempotency", () => {
       sessionId,
       itemId,
       participantId: hostParticipantId,
+      callerParticipantId: hostParticipantId,
     });
 
     const secondClaimId = await t.mutation(api.claims.claim, {
       sessionId,
       itemId,
       participantId: hostParticipantId,
+      callerParticipantId: hostParticipantId,
     });
 
     // Verify: Same claim ID returned both times
@@ -261,12 +263,14 @@ describe("claim idempotency", () => {
       sessionId,
       itemId,
       participantId: hostParticipantId,
+      callerParticipantId: hostParticipantId,
     });
 
     await t.mutation(api.claims.claim, {
       sessionId,
       itemId,
       participantId: hostParticipantId,
+      callerParticipantId: hostParticipantId,
     });
 
     // Verify: Only one claim exists in database
@@ -301,6 +305,7 @@ describe("claim idempotency", () => {
       sessionId,
       itemId,
       participantId: hostParticipantId,
+      callerParticipantId: hostParticipantId,
     });
 
     // Verify: Claim has correct properties
@@ -372,12 +377,14 @@ describe("item removal cascade", () => {
       sessionId,
       itemId,
       participantId: guest1Id,
+      callerParticipantId: guest1Id,
     });
 
     await t.mutation(api.claims.claim, {
       sessionId,
       itemId,
       participantId: guest2Id,
+      callerParticipantId: guest2Id,
     });
 
     // Verify: 2 claims exist before removal

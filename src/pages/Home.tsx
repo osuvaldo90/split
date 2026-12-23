@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "../lib/convex";
 import { getErrorMessage } from "../lib/errorReporting";
-import { useNavigate, Link } from "react-router";
+import { useNavigate, useLocation, Link } from "react-router";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import {
@@ -29,6 +29,31 @@ export default function Home() {
   );
 
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // Set when the host removed this person from a bill (see Session.tsx)
+  const [removedFromBill, setRemovedFromBill] = useState<string | null>(
+    () =>
+      (location.state as { removedFromBill?: string } | null)
+        ?.removedFromBill ?? null,
+  );
+
+  // Drop the router state so a reload doesn't show the notice again
+  useEffect(() => {
+    if (
+      (location.state as { removedFromBill?: string } | null)?.removedFromBill
+    ) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+    // Only on mount: the notice is already in local state
+  }, []);
+
+  // Hide the notice after a few seconds
+  useEffect(() => {
+    if (!removedFromBill) return;
+    const timer = setTimeout(() => setRemovedFromBill(null), 6000);
+    return () => clearTimeout(timer);
+  }, [removedFromBill]);
   const createSession = useMutation(api.sessions.create);
   const joinSessionMutation = useMutation(api.participants.join);
 
@@ -183,6 +208,16 @@ export default function Home() {
   return (
     <div className="flex flex-col items-center justify-center min-h-screen p-6">
       <div className="w-full max-w-md text-center space-y-8">
+        {removedFromBill && (
+          <div
+            role="status"
+            className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800"
+          >
+            The host removed you from bill{" "}
+            <span className="font-mono font-semibold">{removedFromBill}</span>.
+          </div>
+        )}
+
         {/* App branding */}
         <div className="space-y-2">
           <h1 className="text-4xl font-bold text-gray-900">Split</h1>

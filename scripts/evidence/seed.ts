@@ -89,6 +89,7 @@ export async function seedBill(
           sessionId,
           itemId,
           participantId: participants[who],
+          callerParticipantId: participants[who],
         });
       }
     }

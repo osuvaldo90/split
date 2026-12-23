@@ -58,6 +58,14 @@ export const join = mutation({
     );
 
     if (duplicate) {
+      // A placeholder the host added with this name, not yet taken over:
+      // the joiner silently becomes that participant (keeping any claims the
+      // host made for them). Clearing the flag means a second person with
+      // the same name gets "name taken" as usual.
+      if (duplicate.addedByHost === true) {
+        await ctx.db.patch(duplicate._id, { addedByHost: false });
+        return duplicate._id;
+      }
       throw new ConvexError(
         "That name is already taken. Please choose a different name.",
       );
@@ -70,6 +78,80 @@ export const join = mutation({
       joinedAt: Date.now(),
     });
     return participantId;
+  },
+});
+
+// Host adds a participant by name (e.g. before sharing the link). The
+// participant is a placeholder until someone joins with the same name.
+export const addByHost = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    name: v.string(),
+    hostParticipantId: v.id("participants"),
+  },
+  handler: async (ctx, args) => {
+    const host = await ctx.db.get(args.hostParticipantId);
+    if (!host || !host.isHost || host.sessionId !== args.sessionId) {
+      throw new ConvexError("Only the host can add people to this bill");
+    }
+
+    const validatedName = validateName(args.name, "Name");
+
+    const existingParticipants = await ctx.db
+      .query("participants")
+      .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+      .collect();
+    const nameLower = validatedName.toLowerCase();
+    if (existingParticipants.some((p) => p.name.toLowerCase() === nameLower)) {
+      throw new ConvexError(
+        "That name is already taken. Please choose a different name.",
+      );
+    }
+
+    return await ctx.db.insert("participants", {
+      sessionId: args.sessionId,
+      name: validatedName,
+      isHost: false,
+      joinedAt: Date.now(),
+      addedByHost: true,
+    });
+  },
+});
+
+// Host removes a participant and their claims. The host can't remove
+// themselves.
+export const remove = mutation({
+  args: {
+    participantId: v.id("participants"),
+    hostParticipantId: v.id("participants"),
+  },
+  handler: async (ctx, args) => {
+    const host = await ctx.db.get(args.hostParticipantId);
+    if (!host || !host.isHost) {
+      throw new ConvexError("Only the host can remove people from this bill");
+    }
+
+    const target = await ctx.db.get(args.participantId);
+    if (!target) {
+      throw new ConvexError("This person is no longer on the bill");
+    }
+    if (target.sessionId !== host.sessionId) {
+      throw new ConvexError("Only the host can remove people from this bill");
+    }
+    if (target._id === host._id || target.isHost) {
+      throw new ConvexError("The host can't be removed from the bill");
+    }
+
+    const claims = await ctx.db
+      .query("claims")
+      .withIndex("by_participant", (q) =>
+        q.eq("participantId", args.participantId),
+      )
+      .collect();
+    for (const claim of claims) {
+      await ctx.db.delete(claim._id);
+    }
+    await ctx.db.delete(args.participantId);
   },
 });
 

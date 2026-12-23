@@ -46,6 +46,9 @@ export default defineSchema({
     name: v.string(), // Display name
     isHost: v.boolean(), // Host has extra controls
     joinedAt: v.number(), // Unix timestamp
+    // True while this is a placeholder the host added by name. The first
+    // person to join with the same name takes it over (it is then cleared).
+    addedByHost: v.optional(v.boolean()),
   }).index("by_session", ["sessionId"]), // List participants in a session
 
   // Items are line items from the receipt

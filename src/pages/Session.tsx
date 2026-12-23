@@ -1,12 +1,13 @@
-import { useState, useRef, useEffect, useMemo } from "react";
-import { useParams, Link, Outlet } from "react-router";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useParams, Link, Outlet, useNavigate } from "react-router";
 import { useQuery } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import JoinGate from "../components/JoinGate";
 import JoinToast from "../components/JoinToast";
 import TabNavigation from "../components/TabNavigation";
-import { getStoredParticipant } from "../lib/sessionStorage";
+import { getStoredParticipant, clearParticipant } from "../lib/sessionStorage";
+import { removeBillFromHistory } from "../lib/billHistory";
 
 export interface Context {
   fees: Doc<"fees">[];
@@ -46,6 +47,29 @@ export default function Session() {
       ? { participantId: effectiveStoredParticipantId as Id<"participants"> }
       : "skip",
   );
+
+  // The participant record last seen for this bill. If the record later
+  // disappears (the host removed them), that's a removal, unlike a stored ID
+  // that was never valid (e.g. stale), which shows the join gate as before.
+  // undefined (still loading) is never treated as removal.
+  const [seenParticipantId, setSeenParticipantId] = useState<string | null>(
+    null,
+  );
+  if (currentParticipant && currentParticipant._id !== seenParticipantId) {
+    setSeenParticipantId(currentParticipant._id);
+  }
+  const wasRemoved =
+    currentParticipant === null &&
+    seenParticipantId !== null &&
+    seenParticipantId === effectiveStoredParticipantId;
+
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!wasRemoved || !code) return;
+    clearParticipant(code);
+    removeBillFromHistory(code);
+    navigate("/", { replace: true, state: { removedFromBill: code } });
+  }, [wasRemoved, code, navigate]);
 
   // Derive current participant info (null if not joined)
   const currentParticipantId = currentParticipant?._id ?? null;
@@ -89,12 +113,25 @@ export default function Session() {
   // Copy code state
   const [copied, setCopied] = useState(false);
 
+  // Height of the sticky header, so content pinned below it (the Items tab's
+  // "Claiming for" banner) can use top: var(--session-header-height)
+  const [headerHeight, setHeaderHeight] = useState<number | null>(null);
+  const headerRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const update = () => setHeaderHeight(el.getBoundingClientRect().height);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   // Track join notifications
   const [joinToasts, setJoinToasts] = useState<
     Array<{ id: string; name: string }>
   >([]);
   const mountTimeRef = useRef(Date.now());
-  const previousParticipantIdsRef = useRef<Set<string>>(new Set());
+  // Participant ID -> still a host-added placeholder, from the last update
+  const previousParticipantsRef = useRef<Map<string, boolean>>(new Map());
 
   // Calculate unclaimed count for tab badge
   const unclaimedCount = useMemo(() => {
@@ -113,15 +150,18 @@ export default function Session() {
   useEffect(() => {
     if (!participants) return;
 
-    const currentIds = new Set(participants.map((p) => p._id));
-    const prevIds = previousParticipantIdsRef.current;
+    const prev = previousParticipantsRef.current;
 
-    // Find new participants (not in previous set and joined after mount)
+    // Find new participants (not in previous set and joined after mount).
+    // People the host adds haven't joined yet, so they get no toast; they
+    // get one when someone takes them over by joining with their name.
     const newParticipants = participants.filter(
       (p) =>
-        !prevIds.has(p._id) &&
-        prevIds.size > 0 && // Skip initial load
-        p.joinedAt > mountTimeRef.current,
+        prev.size > 0 && // Skip initial load
+        p.addedByHost !== true &&
+        (prev.has(p._id)
+          ? prev.get(p._id) === true
+          : p.joinedAt > mountTimeRef.current),
     );
 
     // Queue toasts for new participants
@@ -134,7 +174,9 @@ export default function Session() {
     }
 
     // Update ref for next comparison
-    previousParticipantIdsRef.current = currentIds;
+    previousParticipantsRef.current = new Map(
+      participants.map((p) => [p._id, p.addedByHost === true]),
+    );
   }, [participants]);
 
   // Loading state
@@ -160,6 +202,15 @@ export default function Session() {
         <Link to="/" className="text-blue-500 hover:text-blue-600 font-medium">
           ← Start a new bill
         </Link>
+      </div>
+    );
+  }
+
+  // Removed by the host: the effect above sends them home
+  if (wasRemoved) {
+    return (
+      <div className="p-4">
+        <p className="text-gray-500">Leaving bill...</p>
       </div>
     );
   }
@@ -206,7 +257,15 @@ export default function Session() {
   }
 
   return (
-    <div>
+    <div
+      style={
+        headerHeight !== null
+          ? ({
+              "--session-header-height": `${headerHeight}px`,
+            } as React.CSSProperties)
+          : undefined
+      }
+    >
       {/* Join notifications */}
       {joinToasts.slice(0, 1).map((toast) => (
         <JoinToast
@@ -217,7 +276,10 @@ export default function Session() {
       ))}
 
       {/* Session Header */}
-      <div className="sticky top-0 z-10 w-full bg-blue-50 border-b border-blue-100 flex items-center">
+      <div
+        ref={headerRef}
+        className="sticky top-0 z-10 w-full bg-blue-50 border-b border-blue-100 flex items-center"
+      >
         {/* Back button */}
         <Link
           to="/"
