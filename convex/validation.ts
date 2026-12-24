@@ -18,6 +18,10 @@ export const MAX_QUANTITY = 999;
 export const SPOT_GONE_MESSAGE =
   "That spot was just taken or removed. Pick another name or join with your own.";
 
+// Names the Turnstile check that runs before a receipt photo is uploaded. The
+// site sets it on the check and the backend expects it back (turnstile.ts).
+export const TURNSTILE_ACTION = "receipt_upload";
+
 // Validation functions that throw on invalid input
 export function validateName(name: string, fieldName: string = "Name"): string {
   const trimmed = name.trim();

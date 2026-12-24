@@ -26,6 +26,7 @@ import type * as receipts from "../receipts.js";
 import type * as scanLimit from "../scanLimit.js";
 import type * as sessions from "../sessions.js";
 import type * as test from "../test.js";
+import type * as turnstile from "../turnstile.js";
 import type * as validation from "../validation.js";
 
 import type {
@@ -53,6 +54,7 @@ declare const fullApi: ApiFromModules<{
   scanLimit: typeof scanLimit;
   sessions: typeof sessions;
   test: typeof test;
+  turnstile: typeof turnstile;
   validation: typeof validation;
 }>;
 

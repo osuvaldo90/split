@@ -53,6 +53,16 @@ The API key is required for receipt OCR functionality.
 
 **Daily scan limit:** receipt scanning has a daily limit for the whole app (100 by default) and for each bill (10). To change the app's limit, set `SCAN_DAILY_LIMIT` on the Convex deployment (`npx convex env set SCAN_DAILY_LIMIT 50`; `0` turns scanning off). The day starts at 10:00 UTC. Items can always be added by hand.
 
+**Photo check:** each receipt photo gets a quick [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) check before upload. Local development and tests use Cloudflare's [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) by default and need no setup. For a deployed site:
+
+| Variable                    | Where             | Production      | Previews                    |
+| --------------------------- | ----------------- | --------------- | --------------------------- |
+| `VITE_TURNSTILE_SITE_KEY`   | Site build        | Real site key   | Always-pass test site key   |
+| `TURNSTILE_SECRET_KEY`      | Convex deployment | Real secret key | Always-pass test secret key |
+| `TURNSTILE_ALLOW_TEST_KEYS` | Convex deployment | Never set       | `true`                      |
+
+The widget uses Managed mode. Its hostnames must match `ALLOWED_HOSTNAMES` in `convex/turnstile.ts`. If the keys are missing or wrong, photos can't be uploaded and an alert is sent; items can still be added by hand.
+
 ## Project Structure
 
 ```
@@ -86,7 +96,8 @@ npm run test:watch
 # needs Node 22+, but no Convex account or ANTHROPIC_API_KEY (receipt scans
 # are mocked). Refuses to start if .env.local points at a cloud deployment.
 # A dev server already running on :5173 is reused as-is, skipping that check:
-# stop it first.
+# stop it first. Needs to reach challenges.cloudflare.com: the photo check runs
+# with Cloudflare's test keys.
 npm run test:e2e
 
 # Run E2E tests with UI

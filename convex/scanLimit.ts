@@ -11,6 +11,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { deploymentName, HOUR_MS } from "./errors";
+import { UPLOAD_PASS_LIFETIME_MS } from "./receipts";
 
 /** Scans per day for the whole app, unless SCAN_DAILY_LIMIT is set. */
 export const DEFAULT_DAILY_LIMIT = 100;
@@ -129,8 +130,10 @@ async function sendDueAlert(
 
 /**
  * Check that this scan can go ahead and count it. The caller must be the
- * bill's host and the photo the one saved on the bill. Reaching a limit is an
- * expected result, so it's returned, not thrown, and isn't counted.
+ * bill's host and the photo the one saved on the bill, with a pass from its
+ * check before upload (see receipts.ts). The scan uses up the pass, so each
+ * photo is scanned once. Reaching a limit is an expected result, so it's
+ * returned, not thrown, isn't counted, and leaves the pass unused.
  */
 export const reserve = internalMutation({
   args: {
@@ -153,6 +156,17 @@ export const reserve = internalMutation({
     if (session.receiptImageId !== args.storageId) {
       throw new ConvexError("Receipt image not found for this session");
     }
+    const pass = await ctx.db
+      .query("uploadPasses")
+      .withIndex("by_session_and_photo", (q) =>
+        q.eq("sessionId", args.sessionId).eq("storageId", args.storageId),
+      )
+      .first();
+    if (!pass || Date.now() - pass._creationTime >= UPLOAD_PASS_LIFETIME_MS) {
+      throw new ConvexError(
+        "This photo needs a new check before it can be scanned. Choose the photo again, or add your items by hand below.",
+      );
+    }
 
     const dayStart = scanDayStart(Date.now());
     const limit = parseDailyLimit(process.env.SCAN_DAILY_LIMIT);
@@ -172,6 +186,7 @@ export const reserve = internalMutation({
       return { allowed: false, reason: "bill_limit" };
     }
 
+    await ctx.db.delete(pass._id);
     await saveCounter(ctx, args.sessionId, bill.id, {
       ...bill.today,
       count: bill.today.count + 1,

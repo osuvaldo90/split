@@ -79,6 +79,16 @@ export default defineSchema({
     kind: v.optional(feeKind), // Missing means "fee"
   }).index("by_session", ["sessionId"]), // List fees in a session
 
+  // One row per passed check before a receipt photo upload (see receipts.ts).
+  // It gets the photo once saved, and is deleted when that photo is scanned.
+  uploadPasses: defineTable({
+    sessionId: v.id("sessions"),
+    participantId: v.id("participants"),
+    storageId: v.optional(v.id("_storage")), // Missing until the photo is saved
+  })
+    .index("by_session", ["sessionId"])
+    .index("by_session_and_photo", ["sessionId", "storageId"]),
+
   // --- Operational tables (not session-scoped) ---
 
   // One row per distinct error (same source + function + message).

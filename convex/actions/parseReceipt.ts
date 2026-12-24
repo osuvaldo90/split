@@ -240,7 +240,8 @@ type ReceiptValidationResponse =
 /**
  * Parse a receipt image using Claude Vision API.
  * The host scans the photo saved on their bill and gets structured receipt data.
- * Scanning has a daily limit (see scanLimit.ts).
+ * Each scan uses up the pass from the photo's check before upload (see
+ * receipts.ts), and scanning has a daily limit (see scanLimit.ts).
  * Uses structured outputs for guaranteed JSON responses and image validation.
  */
 export const parseReceipt = action({
@@ -275,7 +276,8 @@ export const parseReceipt = action({
       };
     }
 
-    // Count this scan toward today's limits. If this throws, nothing is scanned.
+    // Use up the photo's pass and count this scan toward today's limits. If
+    // this throws, nothing is scanned.
     const reservation = await ctx.runMutation(internal.scanLimit.reserve, args);
     if (!reservation.allowed) {
       return {
