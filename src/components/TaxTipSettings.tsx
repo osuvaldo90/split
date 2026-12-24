@@ -299,7 +299,7 @@ export default function TaxTipSettings() {
                           placeholder="Label"
                           className="flex-1 min-w-0 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                         />
-                        <div className="flex items-center gap-1">
+                        <div className="flex shrink-0 items-center gap-1">
                           <span className="text-gray-500">
                             {isDiscount ? "-$" : "$"}
                           </span>
@@ -343,10 +343,10 @@ export default function TaxTipSettings() {
                       </>
                     ) : (
                       <>
-                        <span className="flex-1 text-gray-700 text-sm">
+                        <span className="flex-1 min-w-0 break-words text-gray-700 text-sm">
                           {fee.label}
                         </span>
-                        <span className="font-medium text-gray-900">
+                        <span className="shrink-0 font-medium text-gray-900">
                           {isDiscount
                             ? formatDiscount(fee.amount)
                             : `$${(fee.amount / 100).toFixed(2)}`}
