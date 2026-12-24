@@ -183,7 +183,7 @@ export default function Session() {
   if (session === undefined) {
     return (
       <div className="p-4">
-        <p className="text-gray-500">Loading bill...</p>
+        <p className="text-gray-500 dark:text-gray-400">Loading bill...</p>
       </div>
     );
   }
@@ -192,14 +192,17 @@ export default function Session() {
   if (session === null) {
     return (
       <div className="p-4 text-center">
-        <h1 className="text-xl font-semibold text-gray-900 mb-2">
+        <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-2">
           Bill Not Found
         </h1>
-        <p className="text-gray-600 mb-4">
+        <p className="text-gray-600 dark:text-gray-300 mb-4">
           Code "{code}" doesn't match any active bill. It might have expired or
           there's a typo.
         </p>
-        <Link to="/" className="text-blue-500 hover:text-blue-600 font-medium">
+        <Link
+          to="/"
+          className="text-blue-500 dark:text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 font-medium"
+        >
           ← Start a new bill
         </Link>
       </div>
@@ -210,7 +213,7 @@ export default function Session() {
   if (wasRemoved) {
     return (
       <div className="p-4">
-        <p className="text-gray-500">Leaving bill...</p>
+        <p className="text-gray-500 dark:text-gray-400">Leaving bill...</p>
       </div>
     );
   }
@@ -279,12 +282,12 @@ export default function Session() {
       {/* Session Header */}
       <div
         ref={headerRef}
-        className="sticky top-0 z-10 w-full bg-blue-50 border-b border-blue-100 flex items-center"
+        className="sticky top-0 z-10 w-full bg-blue-50 dark:bg-blue-950 border-b border-blue-100 dark:border-blue-900 flex items-center"
       >
         {/* Back button */}
         <Link
           to="/"
-          className="flex items-center gap-1 px-4 py-4 text-blue-600 hover:text-blue-800 active:text-blue-900 shrink-0"
+          className="flex items-center gap-1 px-4 py-4 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 active:text-blue-900 dark:active:text-blue-200 shrink-0"
           aria-label="Back to home"
         >
           <svg
@@ -305,12 +308,12 @@ export default function Session() {
         {/* Tappable Session Code */}
         <button
           onClick={handleCopyCode}
-          className="flex-1 py-4 text-center active:bg-blue-100 transition-colors"
+          className="flex-1 py-4 text-center active:bg-blue-100 dark:active:bg-blue-900 transition-colors"
         >
-          <span className="text-2xl font-mono font-bold tracking-widest text-blue-600">
+          <span className="text-2xl font-mono font-bold tracking-widest text-blue-600 dark:text-blue-400">
             {session.code}
           </span>
-          <p className="text-xs text-blue-500 mt-1">
+          <p className="text-xs text-blue-500 dark:text-blue-300 mt-1">
             {copied ? "Copied!" : "tap to copy URL"}
           </p>
         </button>

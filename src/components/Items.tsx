@@ -245,13 +245,13 @@ export default function Items() {
             <div>
               {session.receiptImageId && (
                 <div className="mb-3">
-                  <p className="text-sm text-gray-600">
+                  <p className="text-sm text-gray-600 dark:text-gray-300">
                     Receipt uploaded. Upload a new one to replace existing
                     items.
                   </p>
                   <button
                     onClick={() => setShowReceiptImage(true)}
-                    className="text-sm text-blue-500 underline hover:text-blue-600"
+                    className="text-sm text-blue-500 dark:text-blue-400 underline hover:text-blue-600 dark:hover:text-blue-300"
                   >
                     View original receipt
                   </button>
@@ -268,7 +268,9 @@ export default function Items() {
           {receiptState.step === "uploading" && (
             <div className="text-center py-6">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto"></div>
-              <p className="mt-3 text-gray-600">Uploading...</p>
+              <p className="mt-3 text-gray-600 dark:text-gray-300">
+                Uploading...
+              </p>
             </div>
           )}
 
@@ -276,8 +278,10 @@ export default function Items() {
           {receiptState.step === "processing" && (
             <div className="text-center py-6">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto"></div>
-              <p className="mt-3 text-gray-600">Analyzing receipt...</p>
-              <p className="text-sm text-gray-500 mt-1">
+              <p className="mt-3 text-gray-600 dark:text-gray-300">
+                Analyzing receipt...
+              </p>
+              <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
                 Extracting items with AI
               </p>
             </div>
@@ -286,7 +290,7 @@ export default function Items() {
           {/* Error state */}
           {receiptState.step === "error" && (
             <div className="text-center py-6">
-              <div className="text-red-500 mb-3">
+              <div className="text-red-500 dark:text-red-400 mb-3">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   className="h-12 w-12 mx-auto"
@@ -304,26 +308,26 @@ export default function Items() {
               </div>
               {receiptState.message.includes("\n\n") ? (
                 <>
-                  <p className="text-red-600 font-medium">
+                  <p className="text-red-600 dark:text-red-400 font-medium">
                     {receiptState.message.split("\n\n")[0]}
                   </p>
-                  <p className="text-sm text-gray-600 mt-1">
+                  <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
                     {receiptState.message.split("\n\n")[1]}
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="text-red-600 font-medium">
+                  <p className="text-red-600 dark:text-red-400 font-medium">
                     Something went wrong
                   </p>
-                  <p className="text-sm text-gray-600 mt-1">
+                  <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
                     {receiptState.message}
                   </p>
                 </>
               )}
               <button
                 onClick={handleRetry}
-                className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                className="mt-4 px-4 py-2 bg-blue-500 dark:bg-blue-600 text-white rounded-lg hover:bg-blue-600 dark:hover:bg-blue-700 transition-colors"
               >
                 Try Again
               </button>
@@ -344,23 +348,23 @@ export default function Items() {
           {/* Claim-for banner, pinned below the sticky header while the
               item list scrolls */}
           {claimingFor && (
-            <div className="sticky top-[var(--session-header-height,84px)] z-[5] -mx-4 px-4 pt-1 pb-2 bg-white">
+            <div className="sticky top-[var(--session-header-height,84px)] z-[5] -mx-4 px-4 pt-1 pb-2 bg-white dark:bg-gray-900">
               <div
                 role="status"
                 data-testid="claim-for-banner"
-                className="flex items-center gap-2 p-3 bg-blue-500 text-white rounded-lg shadow-md"
+                className="flex items-center gap-2 p-3 bg-blue-500 dark:bg-blue-600 text-white rounded-lg shadow-md"
               >
                 <p className="flex-1 min-w-0 text-sm">
                   <span className="block truncate font-semibold">
                     Claiming for {claimingFor.name}
                   </span>
-                  <span className="block break-words text-blue-100">
+                  <span className="block break-words text-blue-100 dark:text-blue-50">
                     Tap items to claim them for {claimingFor.name}.
                   </span>
                 </p>
                 <button
                   onClick={() => setClaimingForId(null)}
-                  className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors"
+                  className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 dark:active:text-blue-700 transition-colors"
                 >
                   Done
                 </button>
@@ -408,8 +412,8 @@ export default function Items() {
             disabled={draftItem !== null}
             className={`w-full mt-2 py-3 px-4 border-2 border-dashed rounded-lg transition-colors ${
               draftItem !== null
-                ? "border-gray-200 text-gray-400 cursor-not-allowed"
-                : "border-gray-300 text-gray-600 hover:border-gray-400 hover:text-gray-700"
+                ? "border-gray-200 dark:border-gray-700 text-gray-400 dark:text-gray-500 cursor-not-allowed"
+                : "border-gray-300 dark:border-gray-500 text-gray-600 dark:text-gray-300 hover:border-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
             }`}
           >
             + Add Item
@@ -417,7 +421,7 @@ export default function Items() {
 
           {/* Items total */}
           {items && items.length > 0 && (
-            <div className="mt-2 pt-2 border-t border-gray-200 flex justify-between items-center">
+            <div className="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 flex justify-between items-center">
               <span className="font-medium">Items Total</span>
               <span className="font-semibold">
                 ${(groupSubtotal / 100).toFixed(2)}

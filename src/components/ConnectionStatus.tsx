@@ -11,14 +11,20 @@ export default function ConnectionStatus() {
   // Determine status: "reconnecting" if we've connected before, "connecting" otherwise
   const isReconnecting = connectionState.hasEverConnected;
   const statusText = isReconnecting ? "Reconnecting..." : "Connecting...";
-  const bgColor = isReconnecting ? "bg-amber-100" : "bg-amber-100";
-  const textColor = isReconnecting ? "text-amber-800" : "text-amber-800";
+  const bgColor = isReconnecting
+    ? "bg-amber-100 dark:bg-amber-900"
+    : "bg-amber-100 dark:bg-amber-900";
+  const textColor = isReconnecting
+    ? "text-amber-800 dark:text-amber-200"
+    : "text-amber-800 dark:text-amber-200";
 
   // Show "Connection lost" for extended disconnection (multiple retries)
   const isConnectionLost = connectionState.connectionRetries > 2;
   const displayText = isConnectionLost ? "Connection lost" : statusText;
-  const displayBg = isConnectionLost ? "bg-red-100" : bgColor;
-  const displayTextColor = isConnectionLost ? "text-red-800" : textColor;
+  const displayBg = isConnectionLost ? "bg-red-100 dark:bg-red-900" : bgColor;
+  const displayTextColor = isConnectionLost
+    ? "text-red-800 dark:text-red-200"
+    : textColor;
 
   return (
     <div

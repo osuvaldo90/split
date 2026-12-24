@@ -177,21 +177,21 @@ export default function ClaimableItem({
   // Edit mode - stacked layout for consistent behavior on mobile and desktop
   if (isEditing) {
     return (
-      <div className="flex flex-col gap-2 p-3 bg-gray-50 rounded-lg">
+      <div className="flex flex-col gap-2 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
         {/* Row 1: Name input (full width) */}
         <input
           type="text"
           value={editName}
           onChange={(e) => setEditName(e.target.value)}
           placeholder="Item name"
-          className="w-full min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          className="w-full min-h-[44px] px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
         />
 
         {/* Row 2: Price + Quantity (if qty > 1) + Delete */}
         <div className="flex items-center gap-2">
           {/* Price input with $ prefix */}
           <div className="flex items-center gap-1 min-w-0">
-            <span className="text-gray-500">$</span>
+            <span className="text-gray-500 dark:text-gray-400">$</span>
             <input
               type="text"
               inputMode="decimal"
@@ -206,14 +206,16 @@ export default function ClaimableItem({
                   setEditPriceInput(value.toFixed(2));
                 }
               }}
-              className="w-24 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-24 min-h-[44px] px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
           </div>
 
           {/* Quantity input - only shown if quantity > 1 */}
           {editQuantity > 1 && (
             <div className="flex items-center gap-1 min-w-0">
-              <span className="text-gray-500 text-sm">x</span>
+              <span className="text-gray-500 dark:text-gray-400 text-sm">
+                x
+              </span>
               <input
                 type="number"
                 value={editQuantity}
@@ -221,7 +223,7 @@ export default function ClaimableItem({
                   setEditQuantity(parseInt(e.target.value, 10) || 1)
                 }
                 min="1"
-                className="w-14 min-h-[44px] px-2 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-14 min-h-[44px] px-2 py-2 border border-gray-300 dark:border-gray-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
             </div>
           )}
@@ -232,7 +234,7 @@ export default function ClaimableItem({
           {/* Delete button */}
           <button
             onClick={handleDelete}
-            className="min-h-[44px] min-w-[44px] px-3 py-2 text-red-600 hover:bg-red-50 rounded-md transition-colors flex items-center justify-center"
+            className="min-h-[44px] min-w-[44px] px-3 py-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950 rounded-md transition-colors flex items-center justify-center"
             aria-label="Delete item"
           >
             <svg
@@ -254,13 +256,13 @@ export default function ClaimableItem({
         <div className="flex gap-2">
           <button
             onClick={handleCancel}
-            className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-gray-600 bg-gray-200 hover:bg-gray-300 rounded-md transition-colors"
+            className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-gray-600 dark:text-gray-300 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 rounded-md transition-colors"
           >
             Cancel
           </button>
           <button
             onClick={handleSave}
-            className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-white bg-blue-500 hover:bg-blue-600 rounded-md transition-colors"
+            className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-white bg-blue-500 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-700 rounded-md transition-colors"
           >
             Save
           </button>
@@ -277,29 +279,33 @@ export default function ClaimableItem({
     <div
       onClick={canClaim ? handleTap : undefined}
       className={`p-3 rounded-lg transition-all duration-300 ${
-        canClaim ? "cursor-pointer active:bg-gray-100" : ""
+        canClaim
+          ? "cursor-pointer active:bg-gray-100 dark:active:bg-gray-700"
+          : ""
       } ${
         hasClaimed
-          ? "bg-blue-50 border-l-4 border-l-blue-500 border-y border-r border-y-blue-200 border-r-blue-200"
+          ? "bg-blue-50 dark:bg-blue-950 border-l-4 border-l-blue-500 border-y border-r border-y-blue-200 dark:border-y-blue-800 border-r-blue-200 dark:border-r-blue-800"
           : isUnclaimed
-            ? "bg-white border-2 border-dashed border-amber-400"
-            : "bg-gray-50 border border-gray-200"
+            ? "bg-white dark:bg-gray-900 border-2 border-dashed border-amber-400 dark:border-amber-600"
+            : "bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
       } ${isFlashing ? "ring-2 ring-blue-400 ring-opacity-75" : ""}`}
     >
       <div className="flex justify-between items-center">
         <div>
           <span className="font-medium">{item.name}</span>
           {item.quantity > 1 && (
-            <span className="text-gray-500 text-sm ml-2">x{item.quantity}</span>
+            <span className="text-gray-500 dark:text-gray-300 text-sm ml-2">
+              x{item.quantity}
+            </span>
           )}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-gray-700">
+          <span className="text-gray-700 dark:text-gray-200">
             ${(item.price / 100).toFixed(2)}
           </span>
           <button
             onClick={handleEdit}
-            className="min-h-[44px] min-w-[44px] p-2 text-gray-500 hover:bg-gray-200 rounded-md transition-colors flex items-center justify-center"
+            className="min-h-[44px] min-w-[44px] p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-md transition-colors flex items-center justify-center"
             aria-label="Edit item"
           >
             <svg
@@ -318,7 +324,7 @@ export default function ClaimableItem({
       {claimerNames.length > 0 && (
         <div
           data-testid="claimer-chips"
-          className="mt-2 text-sm text-gray-600 flex flex-wrap items-center gap-1"
+          className="mt-2 text-sm text-gray-600 dark:text-gray-300 flex flex-wrap items-center gap-1"
         >
           {claims.map((c) => {
             const participant = participants.find(
@@ -332,8 +338,8 @@ export default function ClaimableItem({
                 key={c._id}
                 className={`inline-flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-xs ${
                   isCurrentUser
-                    ? "bg-blue-100 text-blue-700 font-medium"
-                    : "bg-gray-200 text-gray-600"
+                    ? "bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200 font-medium"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
                 }`}
               >
                 <span className="truncate" title={name}>
@@ -342,7 +348,7 @@ export default function ClaimableItem({
                 {isHost && (
                   <button
                     onClick={(e) => handleHostUnclaim(e, c.participantId)}
-                    className="shrink-0 hover:bg-gray-300 rounded-full p-0.5 -mr-1 transition-colors"
+                    className="shrink-0 hover:bg-gray-300 dark:hover:bg-gray-600 rounded-full p-0.5 -mr-1 transition-colors"
                     aria-label={`Remove ${name}'s claim`}
                   >
                     <svg
@@ -367,7 +373,7 @@ export default function ClaimableItem({
 
       {/* Split hint: always on its own line below the claimer chips */}
       {claimerNames.length > 0 && canClaim && !hasClaimed && (
-        <div className="mt-2 flex items-center gap-1 text-sm font-medium text-blue-600">
+        <div className="mt-2 flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-300">
           <svg
             xmlns="http://www.w3.org/2000/svg"
             className="h-4 w-4 shrink-0"
@@ -391,7 +397,7 @@ export default function ClaimableItem({
 
       {/* Unclaimed indicator */}
       {isUnclaimed && (
-        <div className="mt-2 text-sm text-amber-700 flex items-center gap-1">
+        <div className="mt-2 text-sm text-amber-700 dark:text-amber-400 flex items-center gap-1">
           {canClaim && (
             <svg
               xmlns="http://www.w3.org/2000/svg"

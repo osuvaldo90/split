@@ -28,7 +28,7 @@ export default function JoinToast({ name, onDismiss }: JoinToastProps) {
         isVisible ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2"
       }`}
     >
-      <div className="flex gap-1 max-w-[calc(100vw-2rem)] bg-gray-100 text-gray-700 px-4 py-2 rounded-full text-sm shadow-sm">
+      <div className="flex gap-1 max-w-[calc(100vw-2rem)] bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-100 px-4 py-2 rounded-full text-sm shadow-sm">
         <span className="font-medium truncate" title={name}>
           {name}
         </span>

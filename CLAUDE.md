@@ -98,6 +98,7 @@ PR descriptions:
 - `pages/Session.tsx` — Main bill workspace; manages receipt processing state machine
 - `components/Summary.tsx` — Per-person breakdown (subtotal + proportional discount/tax/tip)
 - `components/TaxTipSettings.tsx` — Configure fees, discounts and tip (tip: percent of subtotal, percent of total, or fixed)
+- Dark mode — `lib/theme.ts` sets the `dark` class on `<html>` (choice made on Home, default follows the device). Give every colour utility a `dark:` counterpart, including `hover:`/`active:`/`disabled:` ones (`bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-700`), and reuse the pairings already in the components (WCAG AA, also when hovered or pressed: text on a surface that turns `gray-700` needs `gray-300`/`blue-300`, not `-400`)
 
 ### Environment Variables
 

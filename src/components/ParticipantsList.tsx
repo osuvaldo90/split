@@ -145,10 +145,10 @@ export default function ParticipantsList({
               data-testid="participant-chip"
               className={`flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-sm ${
                 isSelected
-                  ? "bg-blue-500 border border-blue-500 text-white"
+                  ? "bg-blue-500 dark:bg-blue-600 border border-blue-500 text-white"
                   : isPlaceholder
-                    ? "bg-white border border-dashed border-gray-300"
-                    : "bg-gray-100"
+                    ? "bg-white dark:bg-gray-900 border border-dashed border-gray-300 dark:border-gray-500"
+                    : "bg-gray-100 dark:bg-gray-800"
               }`}
             >
               {canClaimFor ? (
@@ -165,12 +165,12 @@ export default function ParticipantsList({
                   className="flex items-center gap-1 min-w-0"
                 >
                   <span
-                    className={`font-medium truncate ${isSelected ? "" : "text-gray-600"}`}
+                    className={`font-medium truncate ${isSelected ? "" : "text-gray-600 dark:text-gray-300"}`}
                   >
                     {participant.name}
                   </span>
                   <span
-                    className={`shrink-0 text-xs italic ${isSelected ? "text-blue-100" : "text-gray-400"}`}
+                    className={`shrink-0 text-xs italic ${isSelected ? "text-blue-100 dark:text-blue-50" : "text-gray-400"}`}
                   >
                     not joined yet
                   </span>
@@ -184,7 +184,7 @@ export default function ParticipantsList({
                   title={`Take ${participant.name}'s spot`}
                   className="flex items-center gap-1 min-w-0"
                 >
-                  <span className="font-medium truncate text-gray-600">
+                  <span className="font-medium truncate text-gray-600 dark:text-gray-300">
                     {participant.name}
                   </span>
                   <span className="shrink-0 text-xs text-gray-400 italic">
@@ -194,13 +194,13 @@ export default function ParticipantsList({
               ) : (
                 <>
                   <span
-                    className={`font-medium truncate ${isPlaceholder ? "text-gray-600" : ""}`}
+                    className={`font-medium truncate ${isPlaceholder ? "text-gray-600 dark:text-gray-300" : ""}`}
                     title={participant.name}
                   >
                     {participant.name}
                   </span>
                   {participant.isHost && (
-                    <span className="shrink-0 text-xs text-gray-500">
+                    <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400">
                       (host)
                     </span>
                   )}
@@ -219,8 +219,8 @@ export default function ParticipantsList({
                   }}
                   className={`shrink-0 rounded-full p-1 -mr-1 transition-colors ${
                     isSelected
-                      ? "text-white hover:bg-blue-600"
-                      : "text-gray-500 hover:bg-gray-300"
+                      ? "text-white hover:bg-blue-600 dark:hover:bg-blue-700"
+                      : "text-gray-500 dark:text-gray-400 hover:bg-gray-300 dark:hover:bg-gray-700"
                   }`}
                   aria-label={`Remove ${participant.name} from bill`}
                 >
@@ -244,7 +244,7 @@ export default function ParticipantsList({
         {isHost && !isAdding && (
           <button
             onClick={() => setIsAdding(true)}
-            className="px-2 py-0.5 border border-dashed border-gray-300 rounded-full text-sm text-gray-600 hover:border-gray-400 hover:text-gray-700 transition-colors"
+            className="px-2 py-0.5 border border-dashed border-gray-300 dark:border-gray-500 rounded-full text-sm text-gray-600 dark:text-gray-300 hover:border-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
           >
             + Add person
           </button>
@@ -256,7 +256,7 @@ export default function ParticipantsList({
         !claimingForId &&
         !isAdding &&
         participants.some((p) => p.addedByHost === true) && (
-          <p className="mt-1.5 text-xs text-gray-500">
+          <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
             Tap someone who hasn't joined yet to claim items for them.
           </p>
         )}
@@ -265,15 +265,15 @@ export default function ParticipantsList({
       {joinedGuest &&
         !pendingTakeover &&
         participants.some((p) => p.addedByHost === true) && (
-          <p className="mt-1.5 text-xs text-gray-500">
+          <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
             Did the host add you under another name? Tap it to take that spot.
           </p>
         )}
 
       {/* Take-over confirmation */}
       {joinedGuest && pendingTakeover && (
-        <div className="mt-2 p-3 bg-blue-50 border border-blue-200 rounded-lg space-y-2">
-          <p className="text-sm text-gray-800 break-words">
+        <div className="mt-2 p-3 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg space-y-2">
+          <p className="text-sm text-gray-800 dark:text-gray-100 break-words">
             Are you{" "}
             <span className="font-semibold">{pendingTakeover.name}</span>?
             You'll get any items claimed for {pendingTakeover.name}, and{" "}
@@ -281,19 +281,21 @@ export default function ParticipantsList({
             <span className="font-semibold">{joinedGuest.name}</span>.
           </p>
           {takeoverError && (
-            <p className="text-sm text-red-600">{takeoverError}</p>
+            <p className="text-sm text-red-600 dark:text-red-400">
+              {takeoverError}
+            </p>
           )}
           <div className="flex justify-end gap-2">
             <button
               onClick={closeTakeover}
-              className="px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+              className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-500 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
             >
               Cancel
             </button>
             <button
               onClick={handleConfirmTakeover}
               disabled={isTakingOver}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-500 rounded-lg hover:bg-blue-600 active:bg-blue-700 transition-colors disabled:bg-gray-300"
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-500 dark:bg-blue-600 rounded-lg hover:bg-blue-600 dark:hover:bg-blue-700 active:bg-blue-700 dark:active:bg-blue-800 transition-colors disabled:bg-gray-300 dark:disabled:bg-gray-700 dark:disabled:text-gray-400"
             >
               {isTakingOver ? "Taking spot..." : "That's me"}
             </button>
@@ -303,11 +305,13 @@ export default function ParticipantsList({
 
       {/* The spot went away before they got it, and the confirmation with it */}
       {joinedGuest && !pendingTakeover && takeoverError && (
-        <div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between gap-2">
-          <p className="text-sm text-red-600">{takeoverError}</p>
+        <div className="mt-2 p-3 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg flex items-center justify-between gap-2">
+          <p className="text-sm text-red-600 dark:text-red-400">
+            {takeoverError}
+          </p>
           <button
             onClick={closeTakeover}
-            className="shrink-0 px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+            className="shrink-0 px-4 py-2 text-sm text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-500 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           >
             OK
           </button>
@@ -316,26 +320,30 @@ export default function ParticipantsList({
 
       {/* Remove confirmation */}
       {isHost && pendingRemoval && (
-        <div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-lg space-y-2">
-          <p className="text-sm text-gray-800 break-words">
+        <div className="mt-2 p-3 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg space-y-2">
+          <p className="text-sm text-gray-800 dark:text-gray-100 break-words">
             Remove <span className="font-semibold">{pendingRemoval.name}</span>{" "}
             from this bill? Items they claimed will be unclaimed.
           </p>
-          {removeError && <p className="text-sm text-red-600">{removeError}</p>}
+          {removeError && (
+            <p className="text-sm text-red-600 dark:text-red-400">
+              {removeError}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
             <button
               onClick={() => {
                 setPendingRemovalId(null);
                 setRemoveError(null);
               }}
-              className="px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+              className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-500 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
             >
               Cancel
             </button>
             <button
               onClick={handleConfirmRemove}
               disabled={isRemoving}
-              className="px-4 py-2 text-sm font-medium text-white bg-red-500 rounded-lg hover:bg-red-600 active:bg-red-700 transition-colors disabled:bg-gray-300"
+              className="px-4 py-2 text-sm font-medium text-white bg-red-500 dark:bg-red-600 rounded-lg hover:bg-red-600 dark:hover:bg-red-700 active:bg-red-700 dark:active:bg-red-800 transition-colors disabled:bg-gray-300 dark:disabled:bg-gray-700 dark:disabled:text-gray-400"
             >
               {isRemoving ? "Removing..." : "Remove"}
             </button>
@@ -362,24 +370,26 @@ export default function ParticipantsList({
               aria-label="Person's name"
               autoCapitalize="words"
               autoFocus
-              className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="flex-1 min-w-0 px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
             <button
               onClick={handleAdd}
               disabled={!newName.trim() || isSubmitting}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-500 rounded-lg hover:bg-blue-600 active:bg-blue-700 transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed"
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-500 dark:bg-blue-600 rounded-lg hover:bg-blue-600 dark:hover:bg-blue-700 active:bg-blue-700 dark:active:bg-blue-800 transition-colors disabled:bg-gray-300 dark:disabled:bg-gray-700 dark:disabled:text-gray-400 disabled:cursor-not-allowed"
             >
               {isSubmitting ? "Adding..." : "Add"}
             </button>
             <button
               onClick={handleCancelAdd}
-              className="px-3 py-2 text-sm text-gray-600 hover:text-gray-800"
+              className="px-3 py-2 text-sm text-gray-600 dark:text-gray-300 hover:text-gray-800 dark:hover:text-gray-100"
             >
               Done
             </button>
           </div>
-          {addError && <p className="text-sm text-red-600">{addError}</p>}
-          <p className="text-xs text-gray-500">
+          {addError && (
+            <p className="text-sm text-red-600 dark:text-red-400">{addError}</p>
+          )}
+          <p className="text-xs text-gray-500 dark:text-gray-400">
             They can pick this name when they join, even if they spell it
             differently.
           </p>

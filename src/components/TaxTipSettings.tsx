@@ -260,11 +260,18 @@ export default function TaxTipSettings() {
         if (isDiscount && !isHost && rows.length === 0) return null;
 
         return (
-          <div key={kind} className="p-4 bg-gray-50 rounded-lg">
+          <div
+            key={kind}
+            className="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg"
+          >
             <div className="flex justify-between items-center mb-3">
-              <h3 className="font-semibold text-gray-800">{title}</h3>
+              <h3 className="font-semibold text-gray-800 dark:text-gray-100">
+                {title}
+              </h3>
               {!isHost && (
-                <span className="text-xs text-gray-500">(set by host)</span>
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  (set by host)
+                </span>
               )}
             </div>
 
@@ -297,10 +304,10 @@ export default function TaxTipSettings() {
                           onBlur={() => handleFeeBlur(fee._id, "label")}
                           onFocus={(e) => e.target.select()}
                           placeholder="Label"
-                          className="flex-1 min-w-0 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                          className="flex-1 min-w-0 min-h-[44px] px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                         />
                         <div className="flex shrink-0 items-center gap-1">
-                          <span className="text-gray-500">
+                          <span className="text-gray-500 dark:text-gray-400">
                             {isDiscount ? "-$" : "$"}
                           </span>
                           <input
@@ -318,12 +325,12 @@ export default function TaxTipSettings() {
                             onFocus={(e) => e.target.select()}
                             placeholder="0.00"
                             aria-label={`${fee.label} amount`}
-                            className="w-20 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                            className="w-20 min-h-[44px] px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                           />
                         </div>
                         <button
                           onClick={() => handleRemoveFee(fee._id)}
-                          className="shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-400 hover:text-red-500 transition-colors"
+                          className="shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
                           aria-label={`Remove ${fee.label}`}
                         >
                           <svg
@@ -343,10 +350,10 @@ export default function TaxTipSettings() {
                       </>
                     ) : (
                       <>
-                        <span className="flex-1 min-w-0 break-words text-gray-700 text-sm">
+                        <span className="flex-1 min-w-0 break-words text-gray-700 dark:text-gray-200 text-sm">
                           {fee.label}
                         </span>
-                        <span className="shrink-0 font-medium text-gray-900">
+                        <span className="shrink-0 font-medium text-gray-900 dark:text-gray-100">
                           {isDiscount
                             ? formatDiscount(fee.amount)
                             : `$${(fee.amount / 100).toFixed(2)}`}
@@ -361,7 +368,7 @@ export default function TaxTipSettings() {
               {isHost && (
                 <button
                   onClick={() => handleAddFee(kind)}
-                  className="w-full min-h-[44px] py-2 px-2 border-2 border-dashed border-gray-300 text-gray-600 rounded-md hover:border-gray-400 hover:text-gray-700 transition-colors text-sm"
+                  className="w-full min-h-[44px] py-2 px-2 border-2 border-dashed border-gray-300 dark:border-gray-500 text-gray-600 dark:text-gray-300 rounded-md hover:border-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors text-sm"
                 >
                   + Add {kind}
                 </button>
@@ -369,7 +376,7 @@ export default function TaxTipSettings() {
 
               {/* Empty state for non-host (an empty discounts card is hidden) */}
               {!isHost && rows.length === 0 && (
-                <p className="text-sm text-gray-500 italic">
+                <p className="text-sm text-gray-500 dark:text-gray-400 italic">
                   No taxes or fees added
                 </p>
               )}
@@ -377,9 +384,11 @@ export default function TaxTipSettings() {
 
             {/* A total under a single row would only repeat it */}
             {rows.length > 1 && (
-              <div className="mt-3 pt-2 border-t border-gray-200">
+              <div className="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
                 <div className="flex justify-between text-sm">
-                  <span className="text-gray-600">{totalLabel}</span>
+                  <span className="text-gray-600 dark:text-gray-300">
+                    {totalLabel}
+                  </span>
                   <span className="font-medium">{total}</span>
                 </div>
               </div>
@@ -389,11 +398,15 @@ export default function TaxTipSettings() {
       })}
 
       {/* Tip Section */}
-      <div className="p-4 bg-gray-50 rounded-lg">
+      <div className="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
         <div className="flex justify-between items-center mb-3">
-          <h3 className="font-semibold text-gray-800">Tip</h3>
+          <h3 className="font-semibold text-gray-800 dark:text-gray-100">
+            Tip
+          </h3>
           {!isHost && (
-            <span className="text-xs text-gray-500">(set by host)</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400">
+              (set by host)
+            </span>
           )}
         </div>
 
@@ -405,8 +418,8 @@ export default function TaxTipSettings() {
                 onClick={() => handleTipTypeChange("percent_subtotal")}
                 className={`px-3 py-2 rounded-md text-sm transition-colors ${
                   tipType === "percent_subtotal"
-                    ? "bg-blue-500 text-white"
-                    : "bg-gray-200 text-gray-700 hover:bg-gray-300"
+                    ? "bg-blue-500 dark:bg-blue-600 text-white"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-gray-600"
                 }`}
               >
                 % on subtotal
@@ -415,8 +428,8 @@ export default function TaxTipSettings() {
                 onClick={() => handleTipTypeChange("percent_total")}
                 className={`px-3 py-2 rounded-md text-sm transition-colors ${
                   tipType === "percent_total"
-                    ? "bg-blue-500 text-white"
-                    : "bg-gray-200 text-gray-700 hover:bg-gray-300"
+                    ? "bg-blue-500 dark:bg-blue-600 text-white"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-gray-600"
                 }`}
               >
                 % on subtotal + tax
@@ -425,8 +438,8 @@ export default function TaxTipSettings() {
                 onClick={() => handleTipTypeChange("manual")}
                 className={`px-3 py-2 rounded-md text-sm transition-colors ${
                   tipType === "manual"
-                    ? "bg-blue-500 text-white"
-                    : "bg-gray-200 text-gray-700 hover:bg-gray-300"
+                    ? "bg-blue-500 dark:bg-blue-600 text-white"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-gray-600"
                 }`}
               >
                 Manual amount
@@ -437,7 +450,7 @@ export default function TaxTipSettings() {
             <div className="flex items-center gap-2">
               {tipType === "manual" ? (
                 <>
-                  <span className="text-gray-500">$</span>
+                  <span className="text-gray-500 dark:text-gray-400">$</span>
                   <input
                     type="text"
                     inputMode="decimal"
@@ -448,7 +461,7 @@ export default function TaxTipSettings() {
                     onBlur={handleTipBlur}
                     onFocus={(e) => e.target.select()}
                     placeholder="0.00"
-                    className="w-28 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    className="w-28 min-h-[44px] px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                 </>
               ) : (
@@ -463,9 +476,9 @@ export default function TaxTipSettings() {
                     onBlur={handleTipBlur}
                     onFocus={(e) => e.target.select()}
                     placeholder="0"
-                    className="w-20 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    className="w-20 min-h-[44px] px-3 py-2 border border-gray-300 dark:border-gray-500 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
-                  <span className="text-gray-500">%</span>
+                  <span className="text-gray-500 dark:text-gray-400">%</span>
                 </>
               )}
             </div>
@@ -473,7 +486,7 @@ export default function TaxTipSettings() {
         ) : (
           <div className="space-y-2">
             {/* Read-only display for non-host */}
-            <div className="text-sm text-gray-600">
+            <div className="text-sm text-gray-600 dark:text-gray-300">
               {tipType === "percent_subtotal" &&
                 `${tipInput || 0}% on subtotal`}
               {tipType === "percent_total" &&
@@ -486,9 +499,11 @@ export default function TaxTipSettings() {
 
         {/* Tip Preview */}
         {groupSubtotal > 0 && (
-          <div className="mt-3 pt-2 border-t border-gray-200">
+          <div className="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
             <div className="flex justify-between text-sm">
-              <span className="text-gray-600">Tip total:</span>
+              <span className="text-gray-600 dark:text-gray-300">
+                Tip total:
+              </span>
               <span className="font-medium">
                 ${(tipPreview / 100).toFixed(2)}
               </span>
@@ -499,10 +514,12 @@ export default function TaxTipSettings() {
 
       {/* Grand Total Preview */}
       {groupSubtotal > 0 && (
-        <div className="p-4 bg-blue-50 rounded-lg">
+        <div className="p-4 bg-blue-50 dark:bg-blue-950 rounded-lg">
           <div className="flex justify-between items-center">
-            <span className="font-semibold text-gray-800">Group Total</span>
-            <span className="text-xl font-bold text-blue-600">
+            <span className="font-semibold text-gray-800 dark:text-gray-100">
+              Group Total
+            </span>
+            <span className="text-xl font-bold text-blue-600 dark:text-blue-400">
               $
               {(
                 (groupSubtotal -
@@ -514,7 +531,7 @@ export default function TaxTipSettings() {
               ).toFixed(2)}
             </span>
           </div>
-          <div className="mt-1.5 text-sm text-gray-600 space-y-1">
+          <div className="mt-1.5 text-sm text-gray-600 dark:text-gray-300 space-y-1">
             <div className="flex justify-between">
               <span>Subtotal:</span>
               <span>${(groupSubtotal / 100).toFixed(2)}</span>

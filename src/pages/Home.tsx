@@ -17,6 +17,7 @@ import {
 import { getLastUsedName, setLastUsedName } from "../lib/userPreferences";
 import { useSpotPicker } from "../lib/useSpotPicker";
 import SpotPicker from "../components/SpotPicker";
+import ThemePicker from "../components/ThemePicker";
 
 export default function Home() {
   // Unified name state (used for both create and join)
@@ -221,12 +222,16 @@ export default function Home() {
     !canSubmit || (isValidCode && !sessionFound && !sessionNotFound);
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen p-6">
+    <div className="flex flex-col items-center min-h-screen p-6">
+      {/* This spacer and the theme picker's wrapper share the free space, so
+          the picker doesn't push the content off centre */}
+      <div className="grow basis-0" />
+
       <div className="w-full max-w-md text-center space-y-8">
         {removedFromBill && (
           <div
             role="status"
-            className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800"
+            className="p-3 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-800 dark:text-amber-200"
           >
             The host removed you from bill{" "}
             <span className="font-mono font-semibold">{removedFromBill}</span>.
@@ -235,8 +240,10 @@ export default function Home() {
 
         {/* App branding */}
         <div className="space-y-2">
-          <h1 className="text-4xl font-bold text-gray-900">Split</h1>
-          <p className="text-lg text-gray-600">
+          <h1 className="text-4xl font-bold text-gray-900 dark:text-gray-100">
+            Split
+          </h1>
+          <p className="text-lg text-gray-600 dark:text-gray-300">
             Split bills with friends, instantly.
           </p>
         </div>
@@ -247,7 +254,7 @@ export default function Home() {
           <div className="space-y-2">
             <label
               htmlFor="name"
-              className="block text-sm font-medium text-gray-700 text-left"
+              className="block text-sm font-medium text-gray-700 dark:text-gray-200 text-left"
             >
               Your name
             </label>
@@ -260,7 +267,7 @@ export default function Home() {
               placeholder="Enter your name"
               autoComplete="name"
               autoCapitalize="words"
-              className="w-full px-4 py-3 text-lg border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-full px-4 py-3 text-lg border border-gray-300 dark:border-gray-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
           </div>
 
@@ -268,7 +275,7 @@ export default function Home() {
           <div className="space-y-2">
             <label
               htmlFor="code"
-              className="block text-sm font-medium text-gray-700 text-left"
+              className="block text-sm font-medium text-gray-700 dark:text-gray-200 text-left"
             >
               Bill code{" "}
               <span className="text-gray-400 font-normal">(optional)</span>
@@ -287,17 +294,17 @@ export default function Home() {
               placeholder="ABC123"
               maxLength={6}
               autoComplete="off"
-              className="w-full px-4 py-3 text-lg font-mono tracking-widest text-center border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent uppercase"
+              className="w-full px-4 py-3 text-lg font-mono tracking-widest text-center border border-gray-300 dark:border-gray-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent uppercase"
             />
             {/* Code status message */}
             {isValidCode && (
               <p
                 className={`text-sm ${
                   sessionFound
-                    ? "text-green-600"
+                    ? "text-green-600 dark:text-green-400"
                     : isCheckingSession || isCheckingStored
-                      ? "text-gray-500"
-                      : "text-red-600"
+                      ? "text-gray-500 dark:text-gray-400"
+                      : "text-red-600 dark:text-red-400"
                 }`}
               >
                 {isCheckingSession || isCheckingStored
@@ -314,8 +321,10 @@ export default function Home() {
 
           {/* Error display */}
           {joinError && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
-              <p className="text-red-600 text-sm">{joinError}</p>
+            <div className="p-3 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg">
+              <p className="text-red-600 dark:text-red-400 text-sm">
+                {joinError}
+              </p>
             </div>
           )}
 
@@ -325,9 +334,9 @@ export default function Home() {
             disabled={buttonDisabled}
             className={`w-full py-4 text-lg font-semibold text-white rounded-lg transition-colors ${
               isJoinMode
-                ? "bg-blue-500 hover:bg-blue-600 active:bg-blue-700"
+                ? "bg-blue-500 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-700 active:bg-blue-700 dark:active:bg-blue-800"
                 : "bg-blue-600 hover:bg-blue-700 active:bg-blue-800"
-            } disabled:bg-gray-300 disabled:cursor-not-allowed`}
+            } disabled:bg-gray-300 dark:disabled:bg-gray-700 dark:disabled:text-gray-400 disabled:cursor-not-allowed`}
           >
             {buttonText}
           </button>
@@ -336,7 +345,7 @@ export default function Home() {
         {/* Bill history section */}
         {history.length > 0 && (
           <div className="mt-8 space-y-3">
-            <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
+            <h2 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
               Recent Bills
             </h2>
             <div className="space-y-2">
@@ -344,19 +353,19 @@ export default function Home() {
                 <Link
                   key={bill.code}
                   to={`/bill/${bill.code}/items`}
-                  className="block p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors"
+                  className="block p-3 bg-gray-50 dark:bg-gray-800 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                 >
                   <div className="flex justify-between items-center">
                     <div className="flex flex-col items-start">
-                      <div className="font-medium text-gray-900">
+                      <div className="font-medium text-gray-900 dark:text-gray-100">
                         {bill.merchant || `Bill ${bill.code}`}
                       </div>
-                      <div className="text-sm text-gray-500">
+                      <div className="text-sm text-gray-500 dark:text-gray-300">
                         {new Date(bill.createdAt).toLocaleDateString()}
                       </div>
                     </div>
                     {bill.total && (
-                      <div className="text-lg font-semibold text-gray-900">
+                      <div className="text-lg font-semibold text-gray-900 dark:text-gray-100">
                         ${(bill.total / 100).toFixed(2)}
                       </div>
                     )}
@@ -366,6 +375,12 @@ export default function Home() {
             </div>
           </div>
         )}
+      </div>
+
+      <div className="grow basis-0">
+        <div className="pt-8">
+          <ThemePicker />
+        </div>
       </div>
     </div>
   );

@@ -22,17 +22,17 @@ export default class ErrorBoundary extends Component<
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="max-w-sm text-center space-y-4">
-          <h1 className="text-xl font-semibold text-gray-900">
+          <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
             Something went wrong
           </h1>
-          <p className="text-gray-600">
+          <p className="text-gray-600 dark:text-gray-300">
             The problem has been reported. Reloading usually fixes it, and your
             bill is saved.
           </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="px-4 py-2 rounded-lg bg-blue-500 text-white font-medium"
+            className="px-4 py-2 rounded-lg bg-blue-500 dark:bg-blue-600 text-white font-medium"
           >
             Reload
           </button>
