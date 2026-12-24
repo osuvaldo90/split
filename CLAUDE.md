@@ -96,6 +96,7 @@ PR descriptions:
 
 - `pages/Home.tsx` — Create/join sessions, local history via `lib/billHistory.ts`
 - `pages/Session.tsx` — Main bill workspace; manages receipt processing state machine
+- `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
 - `components/Summary.tsx` — Per-person breakdown (subtotal + proportional discount/tax/tip)
 - `components/TaxTipSettings.tsx` — Configure fees, discounts and tip (tip: percent of subtotal, percent of total, or fixed)
 
