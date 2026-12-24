@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConvexError } from "convex/values";
 import schema from "./schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
   BILL_DAILY_LIMIT,
@@ -46,23 +46,41 @@ function savePhoto(
   );
 }
 
+/** Uploads a photo to the bill with a pass, as after a passed check. */
+async function uploadPhoto(
+  t: T,
+  host: { sessionId: Id<"sessions">; participantId: Id<"participants"> },
+  type?: string,
+  size?: number,
+): Promise<Id<"_storage">> {
+  const { passId } = await t.mutation(internal.receipts.issuePass, host);
+  const storageId = await savePhoto(t, type, size);
+  await t.mutation(api.receipts.saveReceiptImage, {
+    ...host,
+    storageId,
+    passId,
+  });
+  return storageId;
+}
+
 /** A bill with a receipt photo saved by its host. */
 async function newBill(t: T, type?: string, size?: number): Promise<Bill> {
   const { sessionId, hostParticipantId } = await t.mutation(
     api.sessions.create,
     { hostName: "Host" },
   );
-  const bill = {
-    sessionId,
-    participantId: hostParticipantId,
-    storageId: await savePhoto(t, type, size),
-  };
-  await t.mutation(api.receipts.saveReceiptImage, bill);
-  return bill;
+  const host = { sessionId, participantId: hostParticipantId };
+  return { ...host, storageId: await uploadPhoto(t, host, type, size) };
 }
 
 function scan(t: T, bill: Bill) {
   return t.action(api.actions.parseReceipt.parseReceipt, bill);
+}
+
+/** Takes a new photo for the bill and scans it. */
+async function rescan(t: T, { sessionId, participantId }: Bill) {
+  const host = { sessionId, participantId };
+  return scan(t, { ...host, storageId: await uploadPhoto(t, host) });
 }
 
 /** Scans once on each of `n` new bills, so no bill reaches its own limit. */
@@ -159,7 +177,7 @@ describe("daily scan limit", () => {
     );
     const bill = await newBill(t);
     expect(await scan(t, bill)).toEqual(RECEIPT);
-    expect(await scan(t, bill)).toMatchObject(DAILY);
+    expect(await rescan(t, bill)).toMatchObject(DAILY);
   });
 
   it("records no error and still lets people add items by hand", async () => {
@@ -167,7 +185,7 @@ describe("daily scan limit", () => {
     setLimit(1);
     const bill = await newBill(t);
     await scan(t, bill);
-    expect(await scan(t, bill)).toMatchObject(DAILY);
+    expect(await rescan(t, bill)).toMatchObject(DAILY);
 
     await t.mutation(api.items.add, {
       sessionId: bill.sessionId,
@@ -192,10 +210,10 @@ describe("daily scan limit", () => {
     await scan(t, bill);
 
     vi.setSystemTime(new Date("2026-12-16T09:59:59.999Z"));
-    expect(await scan(t, bill)).toMatchObject(DAILY);
+    expect(await rescan(t, bill)).toMatchObject(DAILY);
 
     vi.setSystemTime(new Date("2026-12-16T10:00:00Z"));
-    expect(await scan(t, bill)).toEqual(RECEIPT);
+    expect(await rescan(t, bill)).toEqual(RECEIPT);
     const { rows, app, bill: billCount } = await counts(t);
     expect(rows).toHaveLength(2); // Reset in place
     expect(app).toBe(1);
@@ -223,16 +241,16 @@ describe("scan limit per bill", () => {
     const t = convexTest(schema);
     const bill = await newBill(t);
     for (let i = 0; i < BILL_DAILY_LIMIT; i++) {
-      expect(await scan(t, bill)).toEqual(RECEIPT);
+      expect(await rescan(t, bill)).toEqual(RECEIPT);
     }
-    expect(await scan(t, bill)).toMatchObject(BILL);
+    expect(await rescan(t, bill)).toMatchObject(BILL);
     expect(claude.create).toHaveBeenCalledTimes(BILL_DAILY_LIMIT);
     expect((await counts(t)).app).toBe(BILL_DAILY_LIMIT);
 
     expect(await scan(t, await newBill(t))).toEqual(RECEIPT);
 
     vi.setSystemTime(new Date("2026-12-16T10:00:00Z"));
-    expect(await scan(t, bill)).toEqual(RECEIPT);
+    expect(await rescan(t, bill)).toEqual(RECEIPT);
   });
 });
 
@@ -246,7 +264,7 @@ describe("what counts as a scan", () => {
     await expect(scan(t, bill)).rejects.toThrow();
     expect((await counts(t)).app).toBe(1);
 
-    expect(await scan(t, bill)).toMatchObject(DAILY);
+    expect(await rescan(t, bill)).toMatchObject(DAILY);
     expect(claude.create).toHaveBeenCalledTimes(1);
   });
 
@@ -307,6 +325,10 @@ describe("who can scan", () => {
       name: "Sam",
     });
     const otherHostId = (await newBill(t)).participantId;
+    const { passId } = await t.mutation(internal.receipts.issuePass, {
+      sessionId: bill.sessionId,
+      participantId: bill.participantId,
+    });
     const newPhoto = await savePhoto(t);
 
     const cases = [
@@ -323,6 +345,7 @@ describe("who can scan", () => {
         t.mutation(api.receipts.saveReceiptImage, {
           ...caller,
           storageId: newPhoto,
+          passId,
         }),
         message.replace(/can$/, "can add a receipt photo"),
       );

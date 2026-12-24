@@ -15,7 +15,7 @@ npm run build           # TypeScript check + Vite build
 # Testing
 npm test                # Run unit tests (Vitest) once
 npm run test:watch      # Run unit tests in watch mode
-npm run test:e2e        # Run Playwright E2E tests (starts a local Convex backend + Vite, needs Node 22+; reuses a dev server already on :5173; receipt scan mocked via convex/e2eReceipt.ts; cloud session: run `npx playwright install chromium` first)
+npm run test:e2e        # Run Playwright E2E tests (starts a local Convex backend + Vite, needs Node 22+; reuses a dev server already on :5173; receipt scan mocked via convex/e2eReceipt.ts; needs challenges.cloudflare.com; cloud session: run `npx playwright install chromium` first)
 npm run test:all        # Run unit + E2E tests
 
 # Lint
@@ -90,6 +90,7 @@ PR descriptions:
 - `sessions.ts` / `participants.ts` / `items.ts` / `claims.ts` / `fees.ts` — CRUD mutations and queries
 - `actions/parseReceipt.ts` — Calls Claude Vision API with Structured Outputs, confidence threshold 0.7+
 - `scanLimit.ts` — Daily receipt scan limits (whole app: `SCAN_DAILY_LIMIT`, per bill: 10; the day starts at 10:00 UTC). `parseReceipt` counts each scan here before calling Claude. Reaching a limit is returned, not thrown, so it isn't an error; one alert at half the app's limit and one at the limit
+- `turnstile.ts` — Cloudflare Turnstile check that `receipts.ts` (`startUpload`) runs before each photo upload. One passed check = one `uploadPasses` row = one photo = one scan. New site addresses go in `ALLOWED_HOSTNAMES`
 - `receiptNormalizer.ts` — Converts a scan to cents; negative lines become whole-bill discounts
 - `validation.ts` — Input bounds (names ≤100 chars, items ≤200 chars, money ≤$100k)
 
@@ -98,6 +99,7 @@ PR descriptions:
 - `pages/Home.tsx` — Create/join sessions, local history via `lib/billHistory.ts`
 - `pages/Session.tsx` — Main bill workspace; manages receipt processing state machine
 - `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
+- `components/ReceiptCapture.tsx` — Photo buttons; runs the Turnstile check (`lib/turnstile.ts`), then uploads
 - `components/Summary.tsx` — Per-person breakdown (subtotal + proportional discount/tax/tip)
 - `components/TaxTipSettings.tsx` — Configure fees, discounts and tip (tip: percent of subtotal, percent of total, or fixed)
 
@@ -106,3 +108,5 @@ PR descriptions:
 - `ANTHROPIC_API_KEY` — Required in `.env.local` for receipt OCR
 - `SCAN_DAILY_LIMIT` — Optional, set on the Convex deployment: receipt scans per day for the whole app (default 100, 0 turns scanning off)
 - `VITE_CONVEX_URL` — Set automatically by `npx convex dev`
+- `VITE_TURNSTILE_SITE_KEY` (site build) and `TURNSTILE_SECRET_KEY` (Convex deployment) — Turnstile keys. Local dev and E2E need neither: they default to Cloudflare's always-pass test keys
+- `TURNSTILE_ALLOW_TEST_KEYS` — `true` in Convex's preview defaults only, so previews accept the test keys. Never set it on production

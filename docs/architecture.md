@@ -22,7 +22,10 @@ sessions
   |     |-- quantity
   |
   +-- claims (by sessionId, itemId, participantId)
-        Links participants to items they're paying for
+  |     Links participants to items they're paying for
+  |
+  +-- uploadPasses (by sessionId, storageId)
+        One per passed photo check, used up by the photo's scan
 ```
 
 **Key relationships:**
@@ -114,6 +117,20 @@ const taxShares = distributeWithRemainder(totalTax, participantSubtotals);
 - Guarantees no penny left behind or created
 - Same helper used for tax, tip, and auto-gratuity
 
+### Photo Check
+
+Each receipt photo gets a Cloudflare Turnstile check before upload. Most people notice nothing.
+
+1. The browser runs the check when a photo is chosen (`src/lib/turnstile.ts`) and gets a token
+2. `receipts.startUpload` checks the caller is the bill's host, confirms the token with Cloudflare (`convex/turnstile.ts`: result, hostname, action), then returns an upload link and a one-time pass
+3. `receipts.saveReceiptImage` puts the uploaded photo on the pass and on the bill
+4. `scanLimit.reserve` uses up the pass when the photo is scanned
+
+- A retake or a new try gets a new check; a pass lasts an hour
+- If the check fails or can't load, the host sees a message, can try again, and can add items by hand
+- Missing or wrong keys, and Cloudflare being unreachable, refuse the upload and send an alert
+- Cloudflare's test keys work only on local backends and on previews with `TURNSTILE_ALLOW_TEST_KEYS=true`
+
 ### Daily Scan Limit
 
 Receipt scanning has a daily limit for the whole app and for each bill, counted in the `scanCounts` table.
@@ -147,6 +164,7 @@ See `.planning/phases/11-security-review/SECURITY-AUDIT.md` for the full securit
 | `convex/validation.ts`             | Input validation helpers         |
 | `convex/claims.ts`                 | Claim/unclaim mutations          |
 | `convex/scanLimit.ts`              | Daily receipt scan limits        |
+| `convex/turnstile.ts`              | Check before each photo upload   |
 | `convex/sessions.ts`               | Session CRUD and code generation |
 | `src/components/Summary.tsx`       | Per-person total breakdown       |
 | `src/components/ClaimableItem.tsx` | Item claiming UI                 |
