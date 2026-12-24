@@ -287,3 +287,539 @@ test.describe("Host manages participants", () => {
     }
   });
 });
+
+test.describe("Taking a spot the host added under another spelling", () => {
+  async function addPerson(page: Page, name: string) {
+    await page.click('button:has-text("+ Add person")');
+    await page.fill('input[aria-label="Person\'s name"]', name);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(chip(page, name)).toContainText("not joined yet");
+    await page.getByRole("button", { name: "Done" }).click();
+  }
+
+  function item(page: Page, name: string) {
+    return page.locator(".rounded-lg").filter({ hasText: name });
+  }
+
+  // Host adds items and claims them for someone they added
+  async function addItemsFor(page: Page, person: string, items: string[]) {
+    for (const name of items) {
+      await page.click('button:has-text("+ Add Item")');
+      await page.fill('input[placeholder="Item name"]', name);
+      await page.fill('input[inputmode="decimal"]', "15.00");
+      await page.click('button:has-text("Save")');
+      await expect(item(page, name)).toContainText("Tap to claim");
+    }
+    await chip(page, person).locator("button[aria-pressed]").click();
+    for (const name of items) {
+      await item(page, name).click();
+      await expect(item(page, name).getByTestId("claimer-chips")).toHaveText(
+        person,
+      );
+    }
+    await page
+      .getByTestId("claim-for-banner")
+      .getByRole("button", { name: "Done" })
+      .click();
+  }
+
+  function spot(page: Page, name: string) {
+    return page
+      .getByTestId("spot-picker")
+      .getByRole("button", { name, exact: true });
+  }
+
+  function joinToast(page: Page) {
+    return page.locator(".fixed").filter({ hasText: "joined" });
+  }
+
+  // Lets a page's live updates be held back, so its screen still offers a spot
+  // that is already gone. Call before opening the bill.
+  async function controlUpdates(page: Page) {
+    let holding = false;
+    const held: (() => void)[] = [];
+    await page.routeWebSocket(/\/sync$/, (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((message) => {
+        if (holding && JSON.parse(String(message)).type === "Transition") {
+          held.push(() => ws.send(message));
+        } else {
+          ws.send(message);
+        }
+      });
+    });
+    return {
+      hold() {
+        holding = true;
+      },
+      release() {
+        holding = false;
+        held.splice(0).forEach((send) => send());
+      },
+    };
+  }
+
+  test("guest picks their spot on the bill link and keeps their spelling", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+      await addItemsFor(host.page, "Jon", ["Pizza"]);
+
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`/bill/${host.code}`);
+      const picker = guestPage.getByTestId("spot-picker");
+      await expect(picker).toContainText("Did Host already add you?");
+      await guestPage.fill("input#join-name", "John");
+      await expect(spot(guestPage, "Jon")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      await spot(guestPage, "Jon").click();
+      await expect(spot(guestPage, "Jon")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(guestPage.locator("input#join-name")).toHaveValue("John");
+      await expect(picker).toContainText(
+        "You'll take Jon's spot, with any items claimed for it, and show up as John.",
+      );
+      await guestPage.click('button:has-text("Join Bill")');
+
+      // The host is told John joined
+      await expect(joinToast(host.page)).toContainText("John");
+
+      // The Pizza is theirs, and nobody was added
+      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+      const pizza = item(guestPage, "Pizza");
+      await expect(pizza.getByTestId("claimer-chips")).toHaveText("John");
+      await expect(pizza).toHaveClass(/bg-blue-50/);
+
+      // The host sees John instead of Jon
+      await expect(host.page.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(chip(host.page, "John")).toBeVisible();
+      await expect(chip(host.page, "John")).not.toContainText("not joined yet");
+      await expect(chip(host.page, "Jon")).toHaveCount(0);
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("picking fills in an empty name, unpicking clears it", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+      await addPerson(host.page, "Bea");
+
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`/bill/${host.code}`);
+      const nameField = guestPage.locator("input#join-name");
+
+      // Switching spots replaces the name that came with the first one
+      await spot(guestPage, "Jon").click();
+      await expect(nameField).toHaveValue("Jon");
+      await expect(guestPage.getByTestId("spot-picker")).toContainText(
+        "You'll take Jon's spot, with any items claimed for it.",
+      );
+      await spot(guestPage, "Bea").click();
+      await expect(nameField).toHaveValue("Bea");
+      await expect(spot(guestPage, "Jon")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+
+      await spot(guestPage, "Bea").click();
+      await expect(nameField).toHaveValue("");
+      await expect(spot(guestPage, "Bea")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      await expect(
+        guestPage.getByRole("button", { name: "Join Bill" }),
+      ).toBeDisabled();
+
+      // Pick again and join with the host's spelling
+      await spot(guestPage, "Jon").click();
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(guestPage.locator("text=Who's Here (3)")).toBeVisible();
+      await expect(chip(guestPage, "Jon")).not.toContainText("not joined yet");
+      await expect(chip(guestPage, "Bea")).toContainText("not joined yet");
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("a brand new name adds a person and leaves the spot open", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`/bill/${host.code}`);
+      await expect(spot(guestPage, "Jon")).toBeVisible();
+      await guestPage.fill("input#join-name", "Maria");
+      await guestPage.click('button:has-text("Join Bill")');
+
+      await expect(guestPage.locator("text=Who's Here (3)")).toBeVisible();
+      await expect(chip(host.page, "Maria")).toBeVisible();
+      await expect(chip(host.page, "Maria")).not.toContainText(
+        "not joined yet",
+      );
+      await expect(chip(host.page, "Jon")).toContainText("not joined yet");
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("typing the exact name selects the spot and takes it", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`/bill/${host.code}`);
+      const nameField = guestPage.locator("input#join-name");
+      await expect(spot(guestPage, "Jon")).toBeVisible();
+      await nameField.fill("jon");
+      await expect(spot(guestPage, "Jon")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(guestPage.getByTestId("spot-picker")).toContainText(
+        "You'll take Jon's spot, with any items claimed for it, and show up as jon.",
+      );
+
+      // Unselecting clears the name, which would take the spot anyway
+      await spot(guestPage, "Jon").click();
+      await expect(nameField).toHaveValue("");
+
+      await nameField.fill("jon");
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+
+      // The joiner's own casing is kept
+      await expect(chip(host.page, "jon")).toContainText("jon");
+      await expect(chip(host.page, "jon")).not.toContainText("not joined yet");
+      await expect(host.page.locator("text=Who's Here (2)")).toBeVisible();
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("guest picks their spot on the home page after typing the code", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+      await addItemsFor(host.page, "Jon", ["Pizza"]);
+
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto("/");
+      await guestPage.fill("input#name", "John");
+      await expect(guestPage.getByTestId("spot-picker")).toHaveCount(0);
+      await guestPage.fill("input#code", host.code);
+      await expect(guestPage.locator("text=Bill found!")).toBeVisible();
+      await spot(guestPage, "Jon").click();
+      await expect(spot(guestPage, "Jon")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      // Changing the code drops the pick
+      await guestPage.fill("input#code", host.code.slice(0, 5));
+      await expect(guestPage.getByTestId("spot-picker")).toHaveCount(0);
+      await guestPage.fill("input#code", host.code);
+      await expect(spot(guestPage, "Jon")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+
+      await spot(guestPage, "Jon").click();
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(guestPage).toHaveURL(`/bill/${host.code}/items`);
+      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(
+        item(guestPage, "Pizza").getByTestId("claimer-chips"),
+      ).toHaveText("John");
+      await expect(chip(host.page, "John")).toBeVisible();
+      await expect(chip(host.page, "Jon")).toHaveCount(0);
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("a picked spot that disappears is reported before joining as new", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`/bill/${host.code}`);
+      await guestPage.fill("input#join-name", "John");
+      await spot(guestPage, "Jon").click();
+
+      await host.page
+        .getByRole("button", { name: "Remove Jon from bill" })
+        .click();
+      await host.page
+        .getByRole("button", { name: "Remove", exact: true })
+        .click();
+      await expect(guestPage.getByTestId("spot-picker")).toHaveCount(0);
+
+      // The first try says so; the next one joins as a new person
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(
+        guestPage.locator("text=That spot was just taken or removed"),
+      ).toBeVisible();
+      await expect(host.page.locator("text=Who's Here (1)")).toBeVisible();
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(chip(guestPage, "John")).toBeVisible();
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("a typed name whose spot is taken at the same moment is reported too", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+
+      const guestPage = await guestContext.newPage();
+      const updates = await controlUpdates(guestPage);
+      await guestPage.goto(`/bill/${host.code}`);
+      await expect(spot(guestPage, "Jon")).toBeVisible();
+      await guestPage.fill("input#join-name", "Jon");
+
+      updates.hold();
+      await host.page
+        .getByRole("button", { name: "Remove Jon from bill" })
+        .click();
+      await host.page
+        .getByRole("button", { name: "Remove", exact: true })
+        .click();
+      await expect(host.page.locator("text=Who's Here (1)")).toBeVisible();
+
+      await expect(spot(guestPage, "Jon")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(
+        guestPage.locator("text=That spot was just taken or removed"),
+      ).toBeVisible();
+      await expect(host.page.locator("text=Who's Here (1)")).toBeVisible();
+
+      // Once the spot is off their screen, they join as a new person
+      updates.release();
+      await expect(guestPage.getByTestId("spot-picker")).toHaveCount(0);
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(chip(host.page, "Jon")).not.toContainText("not joined yet");
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("a guest who already joined takes over the spot meant for them", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+      await addItemsFor(host.page, "Jon", ["Pizza", "Salad"]);
+
+      // John joins as a new person and claims the Pizza as well
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`/bill/${host.code}`);
+      await guestPage.fill("input#join-name", "John");
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(guestPage.locator("text=Who's Here (3)")).toBeVisible();
+      const pizza = item(guestPage, "Pizza");
+      const salad = item(guestPage, "Salad");
+      await pizza.click();
+      await expect(pizza.getByTestId("claimer-chips")).toHaveText("JonJohn");
+
+      // The host is claiming for Jon when John takes over
+      await chip(host.page, "Jon").locator("button[aria-pressed]").click();
+      const banner = host.page.getByTestId("claim-for-banner");
+      await expect(banner).toBeVisible();
+      await expect(joinToast(host.page)).toHaveCount(0);
+
+      // Cancelling once first
+      await expect(
+        guestPage.locator("text=Did the host add you under another name?"),
+      ).toBeVisible();
+      await chip(guestPage, "Jon").getByRole("button").click();
+      const question = guestPage.getByText("Are you Jon?");
+      await expect(question).toContainText("You'll stay John.");
+      await guestPage.getByRole("button", { name: "Cancel" }).click();
+      await expect(question).toHaveCount(0);
+      await expect(chip(guestPage, "Jon")).toBeVisible();
+
+      await chip(guestPage, "Jon").getByRole("button").click();
+      await guestPage.getByRole("button", { name: "That's me" }).click();
+
+      // Jon is gone, both items are John's, the Pizza only once
+      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(question).toHaveCount(0);
+      await expect(chip(guestPage, "Jon")).toHaveCount(0);
+      await expect(pizza.getByTestId("claimer-chips")).toHaveText("John");
+      await expect(salad.getByTestId("claimer-chips")).toHaveText("John");
+      await expect(guestPage).toHaveURL(`/bill/${host.code}/items`);
+
+      // The host's Claim-for mode ended, with no "joined" toast
+      await expect(host.page.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(banner).toHaveCount(0);
+      await expect(joinToast(host.page)).toHaveCount(0);
+
+      // One share each on the Totals tab: both items in full
+      await guestPage.getByRole("link", { name: "Totals" }).click();
+      await expect(
+        guestPage
+          .locator(".rounded-lg.border-2")
+          .filter({ hasText: "John" })
+          .locator("text=$30.00")
+          .first(),
+      ).toBeVisible();
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("a guest is told when the spot they confirm is already gone", async ({
+    browser,
+  }) => {
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext();
+
+    try {
+      await addPerson(host.page, "Jon");
+      await addPerson(host.page, "Bea");
+
+      const guestPage = await guestContext.newPage();
+      const updates = await controlUpdates(guestPage);
+      await guestPage.goto(`/bill/${host.code}`);
+      await guestPage.fill("input#join-name", "John");
+      await guestPage.click('button:has-text("Join Bill")');
+      await expect(guestPage.locator("text=Who's Here (4)")).toBeVisible();
+
+      const error = guestPage.getByText("That spot was just taken or removed");
+
+      // The host removes them while the guest's screen still offers the spot
+      const confirmGoneSpot = async (name: string) => {
+        updates.hold();
+        await host.page
+          .getByRole("button", { name: `Remove ${name} from bill` })
+          .click();
+        await host.page
+          .getByRole("button", { name: "Remove", exact: true })
+          .click();
+        await expect(chip(host.page, name)).toHaveCount(0);
+
+        await chip(guestPage, name).getByRole("button").click();
+        await guestPage.getByRole("button", { name: "That's me" }).click();
+        await expect(error).toHaveCount(1);
+
+        // The message outlives the confirmation
+        updates.release();
+        await expect(chip(guestPage, name)).toHaveCount(0);
+        await expect(guestPage.getByText(`Are you ${name}?`)).toHaveCount(0);
+        await expect(error).toBeVisible();
+      };
+
+      // Tapping another spot clears it
+      await confirmGoneSpot("Jon");
+      await chip(guestPage, "Bea").getByRole("button").click();
+      await expect(guestPage.getByText("Are you Bea?")).toBeVisible();
+      await expect(error).toHaveCount(0);
+      await guestPage.getByRole("button", { name: "Cancel" }).click();
+
+      // With no spots left to tap, OK does
+      await confirmGoneSpot("Bea");
+      await guestPage.getByRole("button", { name: "OK", exact: true }).click();
+      await expect(error).toHaveCount(0);
+      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+
+  test("a 100-character name fits the join screens on a 320px phone", async ({
+    browser,
+  }) => {
+    const longName = "X".repeat(100);
+    const host = await createBill(browser);
+    const guestContext = await browser.newContext({
+      viewport: { width: 320, height: 640 },
+    });
+
+    try {
+      await addPerson(host.page, longName);
+
+      const guestPage = await guestContext.newPage();
+      const expectFits = async () => {
+        await spot(guestPage, longName).click();
+        await expect(guestPage.getByTestId("spot-picker")).toContainText(
+          "You'll take",
+        );
+        const box = (await spot(guestPage, longName).boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(320);
+        const overflow = await guestPage.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        );
+        expect(overflow).toBeLessThanOrEqual(0);
+      };
+
+      await guestPage.goto(`/bill/${host.code}`);
+      await expectFits();
+
+      await guestPage.goto("/");
+      await guestPage.fill("input#code", host.code);
+      await expectFits();
+    } finally {
+      await host.context.close();
+      await guestContext.close();
+    }
+  });
+});

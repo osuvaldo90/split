@@ -46,8 +46,10 @@ export default defineSchema({
     name: v.string(), // Display name
     isHost: v.boolean(), // Host has extra controls
     joinedAt: v.number(), // Unix timestamp
-    // True while this is a placeholder the host added by name. The first
-    // person to join with the same name takes it over (it is then cleared).
+    // True while this is a placeholder the host added by name. A joiner who
+    // picks it (or types the same name) takes it over: it gets their spelling
+    // of the name and the flag is cleared. Someone who already joined can take
+    // it over too: they get its claims and it is deleted.
     addedByHost: v.optional(v.boolean()),
   }).index("by_session", ["sessionId"]), // List participants in a session
 

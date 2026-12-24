@@ -2,22 +2,30 @@ import { useState, useEffect } from "react";
 import { useMutation } from "../lib/convex";
 import { getErrorMessage } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
-import { Id } from "../../convex/_generated/dataModel";
+import { Id, Doc } from "../../convex/_generated/dataModel";
 import { getLastUsedName, setLastUsedName } from "../lib/userPreferences";
 import { storeParticipant } from "../lib/sessionStorage";
 import { addBillToHistory } from "../lib/billHistory";
+import { useSpotPicker } from "../lib/useSpotPicker";
+import SpotPicker from "./SpotPicker";
 
 interface JoinGateProps {
   session: { _id: Id<"sessions">; code: string; hostName: string };
+  participants: Doc<"participants">[] | undefined;
   onJoined: (participantId: Id<"participants">) => void;
 }
 
-export default function JoinGate({ session, onJoined }: JoinGateProps) {
+export default function JoinGate({
+  session,
+  participants,
+  onJoined,
+}: JoinGateProps) {
   const [name, setName] = useState("");
   const [isJoining, setIsJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const joinSession = useMutation(api.participants.join);
+  const spotPicker = useSpotPicker({ participants, name, setName });
 
   // Pre-fill name from localStorage on mount
   useEffect(() => {
@@ -37,6 +45,7 @@ export default function JoinGate({ session, onJoined }: JoinGateProps) {
       const participantId = await joinSession({
         sessionId: session._id,
         name: name.trim(),
+        placeholderId: spotPicker.placeholderId,
       });
 
       // Store participant ID for session restoration on future visits
@@ -57,6 +66,7 @@ export default function JoinGate({ session, onJoined }: JoinGateProps) {
     } catch (err) {
       // Unexpected failures were already reported by the useMutation wrapper
       setError(getErrorMessage(err, "Failed to join bill"));
+      spotPicker.handleJoinError(err);
       setIsJoining(false);
     }
   }
@@ -91,6 +101,9 @@ export default function JoinGate({ session, onJoined }: JoinGateProps) {
         </div>
 
         <div className="space-y-4">
+          {/* People the host added who haven't joined yet */}
+          <SpotPicker picker={spotPicker} name={name} />
+
           {/* Name input */}
           <div className="space-y-2">
             <label
