@@ -5,6 +5,7 @@ import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import JoinGate from "../components/JoinGate";
 import JoinToast from "../components/JoinToast";
+import QrCodeButton from "../components/QrCodeButton";
 import TabNavigation from "../components/TabNavigation";
 import { getStoredParticipant, clearParticipant } from "../lib/sessionStorage";
 import { removeBillFromHistory } from "../lib/billHistory";
@@ -315,8 +316,8 @@ export default function Session() {
           </p>
         </button>
 
-        {/* Spacer to balance back button width */}
-        <div className="w-[72px] shrink-0" />
+        {/* Also balances the back button's width, keeping the code centered */}
+        <QrCodeButton code={session.code} />
       </div>
 
       {/* Bottom padding keeps the end of each tab clear of the fixed tab bar.

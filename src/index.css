@@ -4,3 +4,8 @@
 @utility pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
 }
+
+/* Keep the page still behind an open modal dialog */
+html:has(dialog:modal) {
+  overflow: hidden;
+}
