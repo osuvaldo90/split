@@ -18,7 +18,8 @@ type ReceiptState =
   | { step: "idle" }
   | { step: "uploading" }
   | { step: "processing"; storageId: Id<"_storage"> }
-  | { step: "error"; message: string };
+  | { step: "error"; message: string }
+  | { step: "limit"; title: string; hint: string };
 
 // Confidence threshold for handwritten tip pre-fill (higher than receipt validation)
 const HANDWRITTEN_TIP_CONFIDENCE_THRESHOLD = 0.8;
@@ -48,6 +49,19 @@ const REJECTION_MESSAGES: Record<string, { title: string; hint: string }> = {
   too_large: {
     title: "This photo is too large (over 5 MB)",
     hint: "Try a lower-resolution photo or a screenshot of the receipt",
+  },
+};
+
+// Scanning has a daily limit. Reaching it is expected, so it gets a calm notice
+// instead of an error.
+const LIMIT_MESSAGES: Record<string, { title: string; hint: string }> = {
+  daily_limit: {
+    title: "Scanning is done for today",
+    hint: "You can still add your items by hand below.",
+  },
+  bill_limit: {
+    title: "This bill has used its scans for today",
+    hint: "You can still add your items by hand below.",
   },
 };
 
@@ -102,11 +116,24 @@ export default function Items() {
     setReceiptState({ step: "processing", storageId });
 
     try {
-      const result = await parseReceipt({ storageId });
+      if (!currentParticipantId) {
+        // Expected (shown to the user, not reported)
+        throw new ConvexError("Must be joined to upload receipt");
+      }
+      const result = await parseReceipt({
+        sessionId: session._id,
+        participantId: currentParticipantId,
+        storageId,
+      });
 
       if ("error" in result) {
         // Check for validation rejection (non-receipt)
         if ("rejection_reason" in result && result.rejection_reason) {
+          const limit = LIMIT_MESSAGES[result.rejection_reason];
+          if (limit) {
+            setReceiptState({ step: "limit", ...limit });
+            return;
+          }
           const msg =
             REJECTION_MESSAGES[result.rejection_reason] ||
             REJECTION_MESSAGES.other;
@@ -131,10 +158,6 @@ export default function Items() {
       // Convert dollars to cents (negative lines become discounts)
       const normalized = normalizeReceipt(result);
 
-      if (!currentParticipantId) {
-        // Expected (shown to the user, not reported)
-        throw new ConvexError("Must be joined to upload receipt");
-      }
       await addBulk({
         sessionId: session._id,
         items: normalized.items,
@@ -191,8 +214,8 @@ export default function Items() {
     }
   }
 
-  // Handle retry after error
-  function handleRetry() {
+  // Back to the capture buttons, after an error or a limit notice
+  function handleDismiss() {
     setReceiptState({ step: "idle" });
   }
 
@@ -246,8 +269,9 @@ export default function Items() {
               {session.receiptImageId && (
                 <div className="mb-3">
                   <p className="text-sm text-gray-600">
-                    Receipt uploaded. Upload a new one to replace existing
-                    items.
+                    {isHost
+                      ? "Receipt uploaded. Upload a new one to replace existing items."
+                      : "Receipt uploaded."}
                   </p>
                   <button
                     onClick={() => setShowReceiptImage(true)}
@@ -257,10 +281,21 @@ export default function Items() {
                   </button>
                 </div>
               )}
-              <ReceiptCapture
-                sessionId={session._id}
-                onUpload={handleReceiptUpload}
-              />
+              {isHost ? (
+                <ReceiptCapture
+                  sessionId={session._id}
+                  participantId={currentParticipantId}
+                  onUpload={handleReceiptUpload}
+                />
+              ) : (
+                // currentParticipantId is null until it's known who this is
+                currentParticipantId &&
+                !session.receiptImageId && (
+                  <p className="text-sm text-gray-600">
+                    The host can scan the receipt. You can also add items below.
+                  </p>
+                )
+              )}
             </div>
           )}
 
@@ -280,6 +315,24 @@ export default function Items() {
               <p className="text-sm text-gray-500 mt-1">
                 Extracting items with AI
               </p>
+            </div>
+          )}
+
+          {/* Scan limit reached: items can still be added by hand below */}
+          {receiptState.step === "limit" && (
+            <div
+              role="status"
+              data-testid="scan-limit-notice"
+              className="p-4 text-center bg-blue-50 border border-blue-100 rounded-lg"
+            >
+              <p className="font-medium text-gray-900">{receiptState.title}</p>
+              <p className="text-sm text-gray-600 mt-1">{receiptState.hint}</p>
+              <button
+                onClick={handleDismiss}
+                className="mt-3 min-h-[44px] px-4 py-2 bg-white border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors"
+              >
+                Got it
+              </button>
             </div>
           )}
 
@@ -322,7 +375,7 @@ export default function Items() {
                 </>
               )}
               <button
-                onClick={handleRetry}
+                onClick={handleDismiss}
                 className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
               >
                 Try Again

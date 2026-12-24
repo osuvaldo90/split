@@ -79,7 +79,7 @@ export default defineSchema({
     kind: v.optional(feeKind), // Missing means "fee"
   }).index("by_session", ["sessionId"]), // List fees in a session
 
-  // --- Operational tables (not session-scoped, so no sessionId) ---
+  // --- Operational tables (not session-scoped) ---
 
   // One row per distinct error (same source + function + message).
   // Counts every occurrence; alerting is throttled per group.
@@ -123,6 +123,17 @@ export default defineSchema({
     alertsThisHour: v.number(),
     eventsThisHour: v.number(),
   }).index("by_budget", ["budget"]),
+
+  // Receipt scans counted today (see scanLimit.ts): one row per bill, plus one
+  // without a sessionId for the whole app. Rows are reset in place each day.
+  scanCounts: defineTable({
+    sessionId: v.optional(v.id("sessions")), // Missing means the whole app
+    dayStart: v.number(), // Start of the scan day the count is for
+    count: v.number(),
+    // Phone alerts sent that day (only on the whole app's row)
+    halfAlertSent: v.optional(v.boolean()),
+    limitAlertSent: v.optional(v.boolean()),
+  }).index("by_session", ["sessionId"]),
 
   // Singleton: watermark for the hourly failed-scheduled-function sweep.
   errorSweepState: defineTable({
