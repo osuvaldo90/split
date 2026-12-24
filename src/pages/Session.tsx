@@ -154,7 +154,7 @@ export default function Session() {
 
     // Find new participants (not in previous set and joined after mount).
     // People the host adds haven't joined yet, so they get no toast; they
-    // get one when someone takes them over by joining with their name.
+    // get one when someone takes their spot by joining.
     const newParticipants = participants.filter(
       (p) =>
         prev.size > 0 && // Skip initial load
@@ -232,6 +232,7 @@ export default function Session() {
     return (
       <JoinGate
         session={{ _id: session._id, code: session.code, hostName }}
+        participants={participants}
         onJoined={(participantId) => {
           setJustJoinedParticipantId(participantId);
         }}

@@ -15,9 +15,10 @@ interface ParticipantsListProps {
 }
 
 // "Who's Here": everyone on the bill. The host can also add people by name
-// (placeholders until someone joins with that name) and remove anyone but
+// (placeholders until someone takes their spot) and remove anyone but
 // themselves. Tapping someone they added who hasn't joined yet selects them
-// for "Claim for" mode (see Items.tsx).
+// for "Claim for" mode (see Items.tsx). For everyone else, tapping one offers
+// to take that spot (the host added them under another name).
 export default function ParticipantsList({
   sessionId,
   participants,
@@ -36,13 +37,29 @@ export default function ParticipantsList({
   const [isRemoving, setIsRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
 
+  const [pendingTakeoverId, setPendingTakeoverId] =
+    useState<Id<"participants"> | null>(null);
+  const [isTakingOver, setIsTakingOver] = useState(false);
+  const [takeoverError, setTakeoverError] = useState<string | null>(null);
+
   const addParticipant = useMutation(api.participants.addByHost);
   const removeParticipant = useMutation(api.participants.remove);
+  const takeOverPlaceholder = useMutation(api.participants.takeOverPlaceholder);
 
   const sorted = [...participants].sort((a, b) => a.joinedAt - b.joinedAt);
   // Hide the confirmation if that person is already gone
   const pendingRemoval =
     participants.find((p) => p._id === pendingRemovalId) ?? null;
+
+  // Null for the host, and while we don't know yet who the viewer is
+  const joinedGuest = isHost
+    ? null
+    : (participants.find((p) => p._id === currentParticipantId) ?? null);
+  // Hide the confirmation if that spot is already taken or gone
+  const pendingTakeover =
+    participants.find(
+      (p) => p._id === pendingTakeoverId && p.addedByHost === true,
+    ) ?? null;
 
   async function handleAdd() {
     if (!currentParticipantId || !newName.trim() || isSubmitting) return;
@@ -83,6 +100,28 @@ export default function ParticipantsList({
       setRemoveError(getErrorMessage(err, "Failed to remove person"));
     } finally {
       setIsRemoving(false);
+    }
+  }
+
+  function closeTakeover() {
+    setPendingTakeoverId(null);
+    setTakeoverError(null);
+  }
+
+  async function handleConfirmTakeover() {
+    if (!joinedGuest || !pendingTakeover || isTakingOver) return;
+    setIsTakingOver(true);
+    setTakeoverError(null);
+    try {
+      await takeOverPlaceholder({
+        placeholderId: pendingTakeover._id,
+        callerParticipantId: joinedGuest._id,
+      });
+      setPendingTakeoverId(null);
+    } catch (err) {
+      setTakeoverError(getErrorMessage(err, "Failed to take this spot"));
+    } finally {
+      setIsTakingOver(false);
     }
   }
 
@@ -133,6 +172,22 @@ export default function ParticipantsList({
                   <span
                     className={`shrink-0 text-xs italic ${isSelected ? "text-blue-100" : "text-gray-400"}`}
                   >
+                    not joined yet
+                  </span>
+                </button>
+              ) : joinedGuest && isPlaceholder ? (
+                <button
+                  onClick={() => {
+                    setPendingTakeoverId(participant._id);
+                    setTakeoverError(null);
+                  }}
+                  title={`Take ${participant.name}'s spot`}
+                  className="flex items-center gap-1 min-w-0"
+                >
+                  <span className="font-medium truncate text-gray-600">
+                    {participant.name}
+                  </span>
+                  <span className="shrink-0 text-xs text-gray-400 italic">
                     not joined yet
                   </span>
                 </button>
@@ -206,6 +261,59 @@ export default function ParticipantsList({
           </p>
         )}
 
+      {/* How to take a spot the host added under another name */}
+      {joinedGuest &&
+        !pendingTakeover &&
+        participants.some((p) => p.addedByHost === true) && (
+          <p className="mt-1.5 text-xs text-gray-500">
+            Did the host add you under another name? Tap it to take that spot.
+          </p>
+        )}
+
+      {/* Take-over confirmation */}
+      {joinedGuest && pendingTakeover && (
+        <div className="mt-2 p-3 bg-blue-50 border border-blue-200 rounded-lg space-y-2">
+          <p className="text-sm text-gray-800 break-words">
+            Are you{" "}
+            <span className="font-semibold">{pendingTakeover.name}</span>?
+            You'll get any items claimed for {pendingTakeover.name}, and{" "}
+            {pendingTakeover.name} will be removed from the bill. You'll stay{" "}
+            <span className="font-semibold">{joinedGuest.name}</span>.
+          </p>
+          {takeoverError && (
+            <p className="text-sm text-red-600">{takeoverError}</p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button
+              onClick={closeTakeover}
+              className="px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleConfirmTakeover}
+              disabled={isTakingOver}
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-500 rounded-lg hover:bg-blue-600 active:bg-blue-700 transition-colors disabled:bg-gray-300"
+            >
+              {isTakingOver ? "Taking spot..." : "That's me"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* The spot went away before they got it, and the confirmation with it */}
+      {joinedGuest && !pendingTakeover && takeoverError && (
+        <div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between gap-2">
+          <p className="text-sm text-red-600">{takeoverError}</p>
+          <button
+            onClick={closeTakeover}
+            className="shrink-0 px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+          >
+            OK
+          </button>
+        </div>
+      )}
+
       {/* Remove confirmation */}
       {isHost && pendingRemoval && (
         <div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-lg space-y-2">
@@ -272,7 +380,8 @@ export default function ParticipantsList({
           </div>
           {addError && <p className="text-sm text-red-600">{addError}</p>}
           <p className="text-xs text-gray-500">
-            When someone joins with this name, they'll take this spot.
+            They can pick this name when they join, even if they spell it
+            differently.
           </p>
         </div>
       )}

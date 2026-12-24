@@ -15,6 +15,8 @@ import {
   BillHistoryEntry,
 } from "../lib/billHistory";
 import { getLastUsedName, setLastUsedName } from "../lib/userPreferences";
+import { useSpotPicker } from "../lib/useSpotPicker";
+import SpotPicker from "../components/SpotPicker";
 
 export default function Home() {
   // Unified name state (used for both create and join)
@@ -131,6 +133,17 @@ export default function Home() {
   const canSubmit =
     name.trim().length > 0 && !isSubmitting && !isCheckingStored;
 
+  // People the host added who haven't joined yet, to pick from when joining
+  const joinParticipants = useQuery(
+    api.participants.listBySession,
+    isJoinMode && joinSession ? { sessionId: joinSession._id } : "skip",
+  );
+  const spotPicker = useSpotPicker({
+    participants: joinParticipants,
+    name,
+    setName,
+  });
+
   // Handle form submission
   async function handleSubmit() {
     if (!name.trim() || isSubmitting) return;
@@ -144,6 +157,7 @@ export default function Home() {
         const participantId = await joinSessionMutation({
           sessionId: joinSession._id,
           name: name.trim(),
+          placeholderId: spotPicker.placeholderId,
         });
         // Store participant ID for session restoration on future visits
         storeParticipant(joinSession.code, participantId);
@@ -181,6 +195,7 @@ export default function Home() {
           isJoinMode ? "Failed to join bill" : "Failed to create bill",
         ),
       );
+      spotPicker.handleJoinError(err);
       setIsSubmitting(false);
     }
   }
@@ -263,8 +278,11 @@ export default function Home() {
               type="text"
               value={code}
               onChange={(e) => {
-                setCode(e.target.value.toUpperCase().slice(0, 6));
+                const newCode = e.target.value.toUpperCase().slice(0, 6);
+                setCode(newCode);
                 setJoinError(null);
+                // A picked spot belongs to the previous bill
+                if (newCode !== code) spotPicker.reset();
               }}
               placeholder="ABC123"
               maxLength={6}
@@ -290,6 +308,9 @@ export default function Home() {
               </p>
             )}
           </div>
+
+          {/* People the host added who haven't joined yet */}
+          <SpotPicker picker={spotPicker} name={name} />
 
           {/* Error display */}
           {joinError && (

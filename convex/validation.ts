@@ -13,6 +13,11 @@ export const MAX_MONEY_CENTS = 10_000_000;
 // Max quantity for items
 export const MAX_QUANTITY = 999;
 
+// Shown when a joiner picked a host-added spot that is no longer free. The
+// join screens compare against it to know when to drop the pick.
+export const SPOT_GONE_MESSAGE =
+  "That spot was just taken or removed. Pick another name or join with your own.";
+
 // Validation functions that throw on invalid input
 export function validateName(name: string, fieldName: string = "Name"): string {
   const trimmed = name.trim();

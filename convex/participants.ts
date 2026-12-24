@@ -7,7 +7,7 @@ import {
   calculateTipShare,
   distributeWithRemainder,
 } from "./calculations";
-import { validateName } from "./validation";
+import { SPOT_GONE_MESSAGE, validateName } from "./validation";
 
 // List all participants in a session
 export const listBySession = query({
@@ -28,11 +28,13 @@ export const getById = query({
   },
 });
 
-// Join a session
+// Join a session, as a new participant or by taking over a placeholder the
+// host added
 export const join = mutation({
   args: {
     sessionId: v.id("sessions"),
     name: v.string(),
+    placeholderId: v.optional(v.id("participants")), // The spot they picked
   },
   handler: async (ctx, args) => {
     // Verify session exists
@@ -46,29 +48,45 @@ export const join = mutation({
     // Validate and trim name
     const validatedName = validateName(args.name, "Name");
 
-    // Check for duplicate names (case-insensitive)
     const existingParticipants = await ctx.db
       .query("participants")
       .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
       .collect();
-
     const nameLower = validatedName.toLowerCase();
-    const duplicate = existingParticipants.find(
-      (p) => p.name.toLowerCase() === nameLower,
-    );
 
-    if (duplicate) {
-      // A placeholder the host added with this name, not yet taken over:
-      // the joiner silently becomes that participant (keeping any claims the
-      // host made for them). Clearing the flag means a second person with
-      // the same name gets "name taken" as usual.
-      if (duplicate.addedByHost === true) {
-        await ctx.db.patch(duplicate._id, { addedByHost: false });
-        return duplicate._id;
-      }
+    // The placeholder they take over, if any: the one they picked, or else
+    // the one with the name they typed (case-insensitive)
+    const placeholder = existingParticipants.find(
+      (p) =>
+        p.addedByHost === true &&
+        (args.placeholderId !== undefined
+          ? p._id === args.placeholderId
+          : p.name.toLowerCase() === nameLower),
+    );
+    if (args.placeholderId !== undefined && !placeholder) {
+      throw new ConvexError(SPOT_GONE_MESSAGE);
+    }
+
+    // Check for duplicate names (case-insensitive), other placeholders included
+    if (
+      existingParticipants.some(
+        (p) => p.name.toLowerCase() === nameLower && p._id !== placeholder?._id,
+      )
+    ) {
       throw new ConvexError(
         "That name is already taken. Please choose a different name.",
       );
+    }
+
+    if (placeholder) {
+      // The joiner becomes that participant, with any claims the host made
+      // for them, under their own spelling of the name. Clearing the flag
+      // means nobody else can take the spot.
+      await ctx.db.patch(placeholder._id, {
+        name: validatedName,
+        addedByHost: false,
+      });
+      return placeholder._id;
     }
 
     const participantId = await ctx.db.insert("participants", {
@@ -81,8 +99,56 @@ export const join = mutation({
   },
 });
 
+// Someone who already joined (e.g. under another name) takes over a placeholder
+// the host added for them: its claims become theirs and it is deleted. They
+// keep their own name.
+export const takeOverPlaceholder = mutation({
+  args: {
+    placeholderId: v.id("participants"),
+    callerParticipantId: v.id("participants"),
+  },
+  handler: async (ctx, args) => {
+    const caller = await ctx.db.get(args.callerParticipantId);
+    if (!caller || caller.addedByHost === true) {
+      throw new ConvexError("Join the bill before taking someone's spot");
+    }
+
+    const placeholder = await ctx.db.get(args.placeholderId);
+    if (
+      !placeholder ||
+      placeholder.sessionId !== caller.sessionId ||
+      placeholder.addedByHost !== true
+    ) {
+      throw new ConvexError("That spot was just taken or removed");
+    }
+
+    const callerClaims = await ctx.db
+      .query("claims")
+      .withIndex("by_participant", (q) => q.eq("participantId", caller._id))
+      .collect();
+    const callerItemIds = new Set(callerClaims.map((c) => c.itemId));
+
+    const placeholderClaims = await ctx.db
+      .query("claims")
+      .withIndex("by_participant", (q) =>
+        q.eq("participantId", placeholder._id),
+      )
+      .collect();
+    for (const claim of placeholderClaims) {
+      if (callerItemIds.has(claim.itemId)) {
+        // Never two claims by one person on an item
+        await ctx.db.delete(claim._id);
+      } else {
+        await ctx.db.patch(claim._id, { participantId: caller._id });
+      }
+    }
+    await ctx.db.delete(placeholder._id);
+  },
+});
+
 // Host adds a participant by name (e.g. before sharing the link). The
-// participant is a placeholder until someone joins with the same name.
+// participant is a placeholder until someone takes it over (see join and
+// takeOverPlaceholder).
 export const addByHost = mutation({
   args: {
     sessionId: v.id("sessions"),
