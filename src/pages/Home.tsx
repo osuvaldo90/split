@@ -12,11 +12,30 @@ import {
 import {
   addBillToHistory,
   getBillHistory,
+  updateMerchantNameInBillHistory,
   BillHistoryEntry,
 } from "../lib/billHistory";
 import { getLastUsedName, setLastUsedName } from "../lib/userPreferences";
 import { useSpotPicker } from "../lib/useSpotPicker";
 import SpotPicker from "../components/SpotPicker";
+
+// A recent bill's restaurant name, or its code if it has none. A bill saved
+// without a name may have been scanned since, so look it up and save it.
+function BillName({ bill }: { bill: BillHistoryEntry }) {
+  const session = useQuery(
+    api.sessions.getByCode,
+    bill.merchant ? "skip" : { code: bill.code },
+  );
+  const foundMerchant = session?.merchant;
+
+  useEffect(() => {
+    if (foundMerchant) {
+      updateMerchantNameInBillHistory(bill.code, foundMerchant);
+    }
+  }, [bill.code, foundMerchant]);
+
+  return <>{bill.merchant || foundMerchant || `Bill ${bill.code}`}</>;
+}
 
 export default function Home() {
   // Unified name state (used for both create and join)
@@ -349,7 +368,7 @@ export default function Home() {
                   <div className="flex justify-between items-center">
                     <div className="flex flex-col items-start">
                       <div className="font-medium text-gray-900">
-                        {bill.merchant || `Bill ${bill.code}`}
+                        <BillName bill={bill} />
                       </div>
                       <div className="text-sm text-gray-500">
                         {new Date(bill.createdAt).toLocaleDateString()}

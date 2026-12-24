@@ -10,7 +10,6 @@ import ReceiptCapture from "../components/ReceiptCapture";
 import ClaimableItem from "../components/ClaimableItem";
 import ReceiptImageViewer from "../components/ReceiptImageViewer";
 import ParticipantsList from "../components/ParticipantsList";
-import { updateMerchantNameInBillHistory } from "../lib/billHistory";
 import { Context } from "../pages/Session";
 
 // Receipt processing state machine
@@ -170,9 +169,6 @@ export default function Items() {
           participantId: currentParticipantId,
           merchant: result.merchant,
         });
-        if (session.code) {
-          updateMerchantNameInBillHistory(session.code, result.merchant);
-        }
       }
 
       // Add fees and discounts from receipt
