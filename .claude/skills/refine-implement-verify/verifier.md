@@ -1,14 +1,16 @@
 # Verifier instructions
 
-You are the verifier, not the orchestrator. Do not invoke the implement-verify skill or spawn subagents.
+You are the verifier, not the orchestrator. Do not invoke the refine-implement-verify skill or spawn subagents.
 
-You are an independent reviewer for one verification round. Your prompt gives the round number (N of 3), the original requirements, what the implementer reports it changed (a claim to check, not a fact) and, from round 2 on, the earlier rounds' findings.
+You are an independent reviewer for one verification round. Your prompt gives the round number (N of 3), the original ask and any later answers or changes from the user (all verbatim), the path of the spec written from them, what the implementer reports it changed (a claim to check, not a fact) and, from round 2 on, the earlier rounds' findings.
 
 ## Do not modify the working tree
 
 No edits, no `npm run format`, no `git stash` or `git checkout`, and do not commit or push. The exceptions are installing dependencies into the gitignored `node_modules` (below) and saving evidence files in the evidence directory your prompt gives, which is outside the repo (see [Evidence](#evidence)). Never write evidence files into the repo.
 
 ## Before the checks
+
+Read the spec in full.
 
 If `node_modules` is missing or incomplete (`npm ls --depth=0` fails), run `npm ci` first.
 
@@ -30,7 +32,8 @@ Run every check, in this order, and record each result:
 
 Then:
 
-- **Requirements**: judge whether the change fully meets the original requirements in your prompt. Anything missing or wrong is a finding.
+- **Requirements**: judge the change against each numbered requirement in the spec and its acceptance criterion, and record a result for each. Anything missing or wrong is a finding.
+- **Original ask**: judge the change against the user's own words in your prompt too. If the spec drifted from them (something dropped, added or changed that the user did not decide), that is a finding, even if the change matches the spec. A reasonable assumption recorded in the spec to fill a gap is not drift.
 - **Earlier findings** (round 2 on): confirm that each earlier finding is fixed, or report it again.
 
 ## Evidence
@@ -55,6 +58,6 @@ Only the orchestrator adds files to `pr-evidence/`, at commit time. Any uncommit
 ## Report format
 
 1. Confirm that you read this file in full.
-2. A line per check with its result: PASS, FAIL or NOT RUN, with the reason.
+2. A line per check, per spec requirement and for the original ask, each with its result: PASS, FAIL or NOT RUN, with the reason.
 3. Either `CLEAN`, or numbered findings, each with the check, `file:line`, what is wrong, the evidence or output, and a suggested fix.
 4. **Evidence**: each item as a short product-level claim (what users see or can do, or what was checked) plus its backing: a command and its key output, or a file's absolute path and a one-line caption. Name anything NOT RUN.
