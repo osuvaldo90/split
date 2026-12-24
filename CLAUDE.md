@@ -72,7 +72,7 @@ PR descriptions:
 
 **Participant verification without auth.** Each participant gets a UUID stored in `localStorage` (keyed by session code via `src/lib/sessionStorage.ts`). Mutations verify this ID against the DB. Host-only actions additionally check `isHost: true`.
 
-**Every table has `sessionId`.** Denormalized for efficient session-scoped queries — all indexes include `sessionId`. Exception: the operational error tables (`errorGroups`, `errorEvents`, `errorBudgets`, `errorSweepState`).
+**Every table has `sessionId`.** Denormalized for efficient session-scoped queries — all indexes include `sessionId`. Exception: the operational error tables (`errorGroups`, `errorEvents`, `errorBudgets`, `errorSweepState`), and the whole app's row in `scanCounts`.
 
 **Errors and alerting.** Every failure ends up as a phone alert via ntfy (topic in the `NTFY_ALERT_TOPIC` env var, per deployment):
 
@@ -89,6 +89,7 @@ PR descriptions:
 - `calculations.ts` — Pure tax/tip/discount distribution logic (heavily tested)
 - `sessions.ts` / `participants.ts` / `items.ts` / `claims.ts` / `fees.ts` — CRUD mutations and queries
 - `actions/parseReceipt.ts` — Calls Claude Vision API with Structured Outputs, confidence threshold 0.7+
+- `scanLimit.ts` — Daily receipt scan limits (whole app: `SCAN_DAILY_LIMIT`, per bill: 10; the day starts at 10:00 UTC). `parseReceipt` counts each scan here before calling Claude. Reaching a limit is returned, not thrown, so it isn't an error; one alert at half the app's limit and one at the limit
 - `receiptNormalizer.ts` — Converts a scan to cents; negative lines become whole-bill discounts
 - `validation.ts` — Input bounds (names ≤100 chars, items ≤200 chars, money ≤$100k)
 
@@ -102,4 +103,5 @@ PR descriptions:
 ### Environment Variables
 
 - `ANTHROPIC_API_KEY` — Required in `.env.local` for receipt OCR
+- `SCAN_DAILY_LIMIT` — Optional, set on the Convex deployment: receipt scans per day for the whole app (default 100, 0 turns scanning off)
 - `VITE_CONVEX_URL` — Set automatically by `npx convex dev`

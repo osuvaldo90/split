@@ -114,11 +114,20 @@ const taxShares = distributeWithRemainder(totalTax, participantSubtotals);
 - Guarantees no penny left behind or created
 - Same helper used for tax, tip, and auto-gratuity
 
+### Daily Scan Limit
+
+Receipt scanning has a daily limit for the whole app and for each bill, counted in the `scanCounts` table.
+
+- The host scans the photo saved on their bill; each scan is counted in one mutation (`convex/scanLimit.ts`) right before it runs, and stays counted if it fails
+- The day starts at 10:00 UTC (night or early morning in the US)
+- At a limit the host sees a notice, and items can still be added by hand
+- One phone alert at half the app's limit and one at the limit, each day
+
 ## Security Model
 
 - **Session codes** are the access control boundary (6-char alphanumeric)
 - **Authorization** checked in mutations:
-  - Host-only: delete session, update totals via receipt
+  - Host-only: delete session, scan receipts, update totals via receipt
   - All participants: claim/unclaim items, edit items
 - **Input validation** with bounds:
   - Names: 100 chars max
@@ -137,6 +146,7 @@ See `.planning/phases/11-security-review/SECURITY-AUDIT.md` for the full securit
 | `convex/calculations.ts`           | Tax/tip distribution logic       |
 | `convex/validation.ts`             | Input validation helpers         |
 | `convex/claims.ts`                 | Claim/unclaim mutations          |
+| `convex/scanLimit.ts`              | Daily receipt scan limits        |
 | `convex/sessions.ts`               | Session CRUD and code generation |
 | `src/components/Summary.tsx`       | Per-person total breakdown       |
 | `src/components/ClaimableItem.tsx` | Item claiming UI                 |

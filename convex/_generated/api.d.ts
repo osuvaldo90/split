@@ -23,6 +23,7 @@ import type * as model from "../model.js";
 import type * as participants from "../participants.js";
 import type * as receiptNormalizer from "../receiptNormalizer.js";
 import type * as receipts from "../receipts.js";
+import type * as scanLimit from "../scanLimit.js";
 import type * as sessions from "../sessions.js";
 import type * as test from "../test.js";
 import type * as validation from "../validation.js";
@@ -49,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   participants: typeof participants;
   receiptNormalizer: typeof receiptNormalizer;
   receipts: typeof receipts;
+  scanLimit: typeof scanLimit;
   sessions: typeof sessions;
   test: typeof test;
   validation: typeof validation;

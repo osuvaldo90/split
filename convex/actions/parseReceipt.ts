@@ -180,7 +180,10 @@ export type RejectionReason =
   | "other"
   // Checked before calling the API, which rejects these with an HTTP 400
   | "unsupported_format"
-  | "too_large";
+  | "too_large"
+  // Scanning is done for today, for the whole app or for this bill
+  | "daily_limit"
+  | "bill_limit";
 
 // Image types and size the Claude API accepts
 const SUPPORTED_MEDIA_TYPES = [
@@ -236,11 +239,16 @@ type ReceiptValidationResponse =
 
 /**
  * Parse a receipt image using Claude Vision API.
- * Takes a storageId from Convex file storage and returns structured receipt data.
+ * The host scans the photo saved on their bill and gets structured receipt data.
+ * Scanning has a daily limit (see scanLimit.ts).
  * Uses structured outputs for guaranteed JSON responses and image validation.
  */
 export const parseReceipt = action({
-  args: { storageId: v.id("_storage") },
+  args: {
+    sessionId: v.id("sessions"),
+    participantId: v.id("participants"),
+    storageId: v.id("_storage"),
+  },
   handler: async (ctx, args): Promise<ParsedReceipt> => {
     // Get the image blob from Convex storage
     const imageBlob = await ctx.storage.get(args.storageId);
@@ -264,6 +272,16 @@ export const parseReceipt = action({
         error: "image_too_large",
         rejection_reason: "too_large",
         description: `Image is ${(imageBlob.size / 1024 / 1024).toFixed(1)} MB`,
+      };
+    }
+
+    // Count this scan toward today's limits. If this throws, nothing is scanned.
+    const reservation = await ctx.runMutation(internal.scanLimit.reserve, args);
+    if (!reservation.allowed) {
+      return {
+        error: "scan_limit",
+        rejection_reason: reservation.reason,
+        description: "Scanning is done for today",
       };
     }
 

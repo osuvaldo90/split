@@ -92,7 +92,7 @@ export function normalizeMessage(message: string): string {
     .slice(0, MAX_SHORT);
 }
 
-function deploymentName(): string {
+export function deploymentName(): string {
   const url = process.env.CONVEX_CLOUD_URL ?? "";
   return url.match(/^https?:\/\/([^.]+)/)?.[1] ?? "unknown deployment";
 }

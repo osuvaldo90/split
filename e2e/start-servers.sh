@@ -6,6 +6,7 @@
 # `convex dev` pushes the functions to the local backend first and only then
 # starts Vite (--start), so Vite reads the VITE_CONVEX_URL that `convex dev`
 # just wrote to .env.local, and the app is up only once the backend is ready.
+# e2e/start-app.sh raises the local backend's daily scan limit before Vite.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -26,4 +27,4 @@ case "$deployment" in
 esac
 
 export CONVEX_AGENT_MODE=anonymous
-exec npx convex dev --tail-logs disable --start "npm run dev -- --strictPort"
+exec npx convex dev --tail-logs disable --start "bash e2e/start-app.sh"

@@ -9,13 +9,22 @@ export const generateUploadUrl = mutation({
   },
 });
 
-// Step 2: Save the storage ID to the session after upload
+// Step 2: Save the storage ID to the session after upload (host only)
 export const saveReceiptImage = mutation({
   args: {
     sessionId: v.id("sessions"),
+    participantId: v.id("participants"),
     storageId: v.id("_storage"),
   },
   handler: async (ctx, args) => {
+    const participant = await ctx.db.get(args.participantId);
+    if (!participant || !participant.isHost) {
+      throw new ConvexError("Only the host can add a receipt photo");
+    }
+    if (participant.sessionId !== args.sessionId) {
+      throw new ConvexError("Participant not in this session");
+    }
+
     await ctx.db.patch(args.sessionId, {
       receiptImageId: args.storageId,
     });

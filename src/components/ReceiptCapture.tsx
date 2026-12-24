@@ -6,12 +6,14 @@ import { Id } from "../../convex/_generated/dataModel";
 
 interface ReceiptCaptureProps {
   sessionId: Id<"sessions">;
+  participantId: Id<"participants">;
   onUpload: (storageId: Id<"_storage">) => void;
   disabled?: boolean;
 }
 
 export default function ReceiptCapture({
   sessionId,
+  participantId,
   onUpload,
   disabled = false,
 }: ReceiptCaptureProps) {
@@ -42,7 +44,7 @@ export default function ReceiptCapture({
       const { storageId } = await result.json();
 
       // Step 3: Save the storage ID to the session
-      await saveReceiptImage({ sessionId, storageId });
+      await saveReceiptImage({ sessionId, participantId, storageId });
 
       // Notify parent component
       onUpload(storageId);

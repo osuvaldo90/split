@@ -51,6 +51,8 @@ ANTHROPIC_API_KEY=your_api_key_here
 
 The API key is required for receipt OCR functionality.
 
+**Daily scan limit:** receipt scanning has a daily limit for the whole app (100 by default) and for each bill (10). To change the app's limit, set `SCAN_DAILY_LIMIT` on the Convex deployment (`npx convex env set SCAN_DAILY_LIMIT 50`; `0` turns scanning off). The day starts at 10:00 UTC. Items can always be added by hand.
+
 ## Project Structure
 
 ```
