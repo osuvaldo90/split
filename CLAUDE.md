@@ -27,14 +27,15 @@ npm run evidence -- [scenario.ts] [--out <dir>] [--compare <git-ref>] [--keep-ru
 
 To run a single test file: `npx vitest run convex/calculations.test.ts`
 
-## Change Process: Implement, then Verify (up to 3 rounds)
+## Change Process: Refine, Implement, then Verify (up to 3 rounds)
 
-Every change to this repo (code, tests, config or docs, including this file) must follow the `implement-verify` skill at `.claude/skills/implement-verify/SKILL.md`. Invoke it with the Skill tool before starting, or read that file if the Skill tool is unavailable. It holds the orchestrator's process; the subagents' instructions are in `implementer.md` and `verifier.md` in the same folder. The non-negotiables:
+Every change to this repo (code, tests, config or docs, including this file) must follow the `refine-implement-verify` skill at `.claude/skills/refine-implement-verify/SKILL.md`. Invoke it with the Skill tool before starting, or read that file if the Skill tool is unavailable. It holds the orchestrator's process; the subagents' instructions are in `refiner.md`, `implementer.md` and `verifier.md` in the same folder. The non-negotiables:
 
 - The main session only orchestrates: it plans, delegates, relays findings, asks the user, commits and reports, and never edits files (beyond copying screenshot files into `pr-evidence/` at commit), runs builds or runs tests itself.
-- An implementer subagent makes the change, then up to 3 verification rounds follow, each run by a fresh verifier subagent that also collects evidence the change works.
+- A refiner subagent first checks the ask for gaps, ambiguities and contradictions and writes a spec outside the repo (never committed). Its questions go to the user, and implementing starts only when the spec is `READY`.
+- An implementer subagent makes the change to that spec, then up to 3 verification rounds follow, each run by a fresh verifier subagent that also collects evidence the change works.
 - Commit only after a round returns `CLEAN`; if round 3 still has findings, report the change as UNVERIFIED.
-- Subagents spawned as implementer or verifier read their file (`implementer.md` or `verifier.md`), follow it and their prompt, and do not invoke the skill.
+- Subagents spawned as refiner, implementer or verifier read their file (`refiner.md`, `implementer.md` or `verifier.md`), follow it and their prompt, and do not invoke the skill.
 
 ## Commits and pull requests
 
