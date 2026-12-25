@@ -33,7 +33,8 @@ export function getBillHistory(): BillHistoryEntry[] {
 }
 
 /**
- * Add a bill to history. Dedupes by code - if exists, updates instead of adding duplicate.
+ * Add a bill to history. Dedupes by code - if exists, updates instead of adding duplicate,
+ * keeping the restaurant name already saved.
  */
 export function addBillToHistory(
   entry: Omit<BillHistoryEntry, "createdAt">,
@@ -49,7 +50,10 @@ export function addBillToHistory(
 
     if (existingIndex >= 0) {
       // Update existing entry
-      entries[existingIndex] = newEntry;
+      entries[existingIndex] = {
+        merchant: entries[existingIndex].merchant,
+        ...newEntry,
+      };
     } else {
       // Add new entry at beginning
       entries.unshift(newEntry);

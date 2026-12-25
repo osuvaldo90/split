@@ -8,7 +8,10 @@ import JoinToast from "../components/JoinToast";
 import QrCodeButton from "../components/QrCodeButton";
 import TabNavigation from "../components/TabNavigation";
 import { getStoredParticipant, clearParticipant } from "../lib/sessionStorage";
-import { removeBillFromHistory } from "../lib/billHistory";
+import {
+  removeBillFromHistory,
+  updateMerchantNameInBillHistory,
+} from "../lib/billHistory";
 
 export interface Context {
   fees: Doc<"fees">[];
@@ -75,6 +78,16 @@ export default function Session() {
   // Derive current participant info (null if not joined)
   const currentParticipantId = currentParticipant?._id ?? null;
   const isHost = currentParticipant?.isHost ?? false;
+
+  // Keep the restaurant name in this person's bill history up to date. Waits
+  // for the participant because joining is what adds the history entry, and
+  // the name can already be loaded before that.
+  const billCode = session?.code;
+  const merchant = session?.merchant;
+  useEffect(() => {
+    if (!currentParticipantId || !billCode || !merchant) return;
+    updateMerchantNameInBillHistory(billCode, merchant);
+  }, [currentParticipantId, billCode, merchant]);
 
   // Fetch items for this session
   const items = useQuery(
