@@ -154,27 +154,13 @@ test.describe("Long participant names", () => {
         await expect(item).toHaveCount(0);
       }
 
-      // Guest's own card: long name truncated, "You", amount and chevron whole
+      // Guest's own share: the name isn't there, so the page fits
       await guestPage.goto(`/bill/${code}/summary`);
-      const guestName = guestPage.getByTitle(LONG_NAME);
-      await expect(guestName).toBeVisible();
-      expect(await isTruncated(guestName)).toBe(true);
-      const guestCard = guestPage
-        .getByRole("button")
-        .filter({ has: guestPage.getByTitle(LONG_NAME) });
-      await expect(guestCard.getByText("You", { exact: true })).toBeInViewport({
-        ratio: 1,
-      });
-      await expect(
-        guestCard.getByText("$14.00", { exact: true }),
-      ).toBeInViewport({
-        ratio: 1,
-      });
-      await expect(guestCard.locator("svg")).toBeInViewport({ ratio: 1 });
-      await expectNoHorizontalScroll(guestPage);
+      const share = guestPage.getByRole("region", { name: "Your share" });
+      await expect(share.getByText("$14.00", { exact: true })).toHaveCount(2);
 
-      // Expanded breakdown: the long item name wraps within the screen
-      await guestCard.click();
+      // Opened items: the long item name wraps within the screen
+      await guestPage.getByRole("button", { name: "See your items" }).click();
       const longItem = guestPage.getByText(LONG_ITEM_NAME);
       await expect(longItem).toBeVisible();
       const itemBox = (await longItem.boundingBox())!;
@@ -182,26 +168,64 @@ test.describe("Long participant names", () => {
       const longItemPrice = guestPage.getByText("$8.00");
       await longItemPrice.scrollIntoViewIfNeeded();
       await expect(longItemPrice).toBeInViewport({ ratio: 1 });
+      await expect(
+        guestPage.getByText(`split with ${NORMAL_LONG_NAME}`),
+      ).toBeVisible();
+
+      // The host's row: "host", amount and arrow whole next to the long name
+      const hostRow = guestPage
+        .getByRole("button")
+        .filter({ has: guestPage.getByTitle(NORMAL_LONG_NAME) });
+      for (const part of [
+        hostRow.getByText("host", { exact: true }),
+        hostRow.getByText("$6.00", { exact: true }),
+        hostRow.locator("svg"),
+      ]) {
+        await part.scrollIntoViewIfNeeded();
+        await expect(part).toBeInViewport({ ratio: 1 });
+      }
       await expectNoHorizontalScroll(guestPage);
 
-      // Host's view: normal long name whole, "You" and "Host" visible
-      await hostPage.goto(`/bill/${code}/summary`);
-      const hostName = hostPage.getByTitle(NORMAL_LONG_NAME);
-      await expect(hostName).toBeVisible();
-      expect(await isTruncated(hostName)).toBe(false);
-      const hostCard = hostPage
-        .getByRole("button")
-        .filter({ has: hostPage.getByTitle(NORMAL_LONG_NAME) });
-      await expect(hostCard.getByText("You", { exact: true })).toBeInViewport({
-        ratio: 1,
-      });
-      await expect(hostCard.getByText("Host", { exact: true })).toBeInViewport({
-        ratio: 1,
-      });
-      await expect(hostCard.getByText("$6.00", { exact: true })).toBeInViewport(
-        { ratio: 1 },
+      // Host adds a second long name, who hasn't joined yet
+      const placeholderName = "W".repeat(100);
+      await hostPage.click('button:has-text("+ Add person")');
+      await hostPage.fill(
+        'input[aria-label="Person\'s name"]',
+        placeholderName,
       );
-      expect(await isTruncated(hostPage.getByTitle(LONG_NAME))).toBe(true);
+      await hostPage.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(
+        hostPage
+          .getByTestId("participant-chip")
+          .filter({ hasText: placeholderName }),
+      ).toBeVisible();
+
+      // Host's view: both long names truncated, everything beside them whole
+      await hostPage.goto(`/bill/${code}/summary`);
+      for (const [name, parts] of [
+        [LONG_NAME, ["$14.00"]],
+        [placeholderName, ["not joined yet", "$0.00"]],
+      ] as const) {
+        const nameText = hostPage.getByTitle(name);
+        await expect(nameText).toBeVisible();
+        expect(await isTruncated(nameText)).toBe(true);
+        const row = hostPage.getByRole("button").filter({ has: nameText });
+        await row.scrollIntoViewIfNeeded();
+        for (const part of parts) {
+          await expect(row.getByText(part, { exact: true })).toBeInViewport({
+            ratio: 1,
+          });
+        }
+        await expect(row.locator("svg")).toBeInViewport({ ratio: 1 });
+      }
+
+      // A long name without spaces wraps in "split with"
+      await hostPage.getByRole("button", { name: "See your items" }).click();
+      const splitWith = hostPage.getByText(`split with ${LONG_NAME}`);
+      await expect(splitWith).toBeVisible();
+      const splitBox = (await splitWith.boundingBox())!;
+      expect(splitBox.x + splitBox.width).toBeLessThanOrEqual(PHONE.width);
+      expect(await isTruncated(splitWith)).toBe(false);
       await expectNoHorizontalScroll(hostPage);
     } finally {
       await hostContext.close();

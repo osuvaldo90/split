@@ -2,10 +2,11 @@ import { query, mutation } from "./functions";
 import { ConvexError, v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import {
-  calculateBillDiscount,
+  calculateBill,
   calculateItemShare,
-  calculateTipShare,
-  distributeWithRemainder,
+  readTip,
+  splitBill,
+  withLegacyFees,
 } from "./calculations";
 import { SPOT_GONE_MESSAGE, validateName } from "./validation";
 
@@ -290,10 +291,15 @@ export const getTotals = query({
       throw new ConvexError("Session not found");
     }
 
-    const participants = await ctx.db
-      .query("participants")
-      .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
-      .collect();
+    // In the order they joined, host first
+    const participants = (
+      await ctx.db
+        .query("participants")
+        .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
+        .collect()
+    ).sort(
+      (a, b) => Number(b.isHost) - Number(a.isHost) || a.joinedAt - b.joinedAt,
+    );
 
     const items = await ctx.db
       .query("items")
@@ -319,16 +325,21 @@ export const getTotals = query({
       itemName: string;
       sharePrice: number;
       claimCount: number;
+      sharedWith: string[]; // Names of the other claimants
     };
 
     const participantData = new Map<
       Id<"participants">,
-      { subtotal: number; claimedItems: ClaimedItem[] }
+      { subtotal: number; itemCount: number; claimedItems: ClaimedItem[] }
     >();
 
     // Initialize all participants
     for (const participant of participants) {
-      participantData.set(participant._id, { subtotal: 0, claimedItems: [] });
+      participantData.set(participant._id, {
+        subtotal: 0,
+        itemCount: 0,
+        claimedItems: [],
+      });
     }
 
     // Track unclaimed items
@@ -342,19 +353,20 @@ export const getTotals = query({
     // Process each item
     for (const item of items) {
       const claimants = claimsByItem.get(item._id) || [];
+      const itemTotal = item.price * item.quantity;
 
       if (claimants.length === 0) {
         // Unclaimed item
         unclaimedItems.push({
           itemId: item._id,
           itemName: item.name,
-          price: item.price,
+          price: itemTotal,
         });
         continue;
       }
 
       // Calculate shares for this item
-      const shares = calculateItemShare(item.price, claimants.length);
+      const shares = calculateItemShare(itemTotal, claimants.length);
 
       // Add to each claimant's totals
       for (let i = 0; i < claimants.length; i++) {
@@ -364,146 +376,86 @@ export const getTotals = query({
 
         if (data) {
           data.subtotal += sharePrice;
+          data.itemCount += 1 / claimants.length;
           data.claimedItems.push({
             itemId: item._id,
             itemName: item.name,
             sharePrice,
             claimCount: claimants.length,
+            sharedWith: participants
+              .filter(
+                (p) => p._id !== participantId && claimants.includes(p._id),
+              )
+              .map((p) => p.name),
           });
         }
       }
 
-      groupSubtotal += item.price;
+      groupSubtotal += itemTotal;
     }
 
-    // 4. Get fees from fees table (or fall back to legacy session.tax)
-    const feesFromTable = await ctx.db
+    // 4. Fees, discounts and tip for the whole bill
+    const feeTableRows = await ctx.db
       .query("fees")
       .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
       .collect();
-
-    // Dual-read fallback: use fees table if present, otherwise legacy tax field
-    // Discount rows don't count as fees, so they never hide the legacy tax
-    const feeRows = feesFromTable.filter((f) => f.kind !== "discount");
-    const discountRows = feesFromTable.filter((f) => f.kind === "discount");
-    let fees: { label: string; amount: number }[];
-    let totalFees: number;
-    if (feeRows.length > 0) {
-      // Use fees from table
-      fees = feeRows.map((f) => ({ label: f.label, amount: f.amount }));
-      totalFees = fees.reduce((sum, fee) => sum + fee.amount, 0);
-    } else if (session.tax) {
-      // Fall back to legacy tax field (existing sessions)
-      fees = [{ label: "Tax", amount: session.tax }];
-      totalFees = session.tax;
-    } else {
-      // No fees
-      fees = [];
-      totalFees = 0;
-    }
-
-    const tipType = session.tipType ?? "percent_subtotal";
-    const tipValue = session.tipValue ?? 0;
-
-    // 5. Calculate fees for each participant and distribute remainder
-    // Use TOTAL bill subtotal (all items) as denominator, not just claimed items
-    // This ensures fees are proportional to participant's share of the ENTIRE bill
-    const participantSubtotals = participants.map(
-      (p) => participantData.get(p._id)?.subtotal ?? 0,
-    );
-
-    // Calculate total bill subtotal (all items, claimed or not)
-    const billSubtotal = items.reduce((sum, item) => sum + item.price, 0);
-    const claimedSubtotal = participantSubtotals.reduce((sum, s) => sum + s, 0);
-    const unclaimedSubtotal = billSubtotal - claimedSubtotal;
-
-    // Include unclaimed portion in distribution to get correct proportions
-    // The unclaimed portion's share will be discarded (not assigned to anyone)
-    const allSubtotals = [...participantSubtotals, unclaimedSubtotal];
-
-    // Distribute each fee proportionally, accumulate per-participant totals
-    const feeShares = participants.map(() => 0);
-    for (const fee of fees) {
-      const allFeeShares = distributeWithRemainder(fee.amount, allSubtotals);
-      const participantFeeShares = allFeeShares.slice(0, -1); // Remove unclaimed portion
-      for (let i = 0; i < participants.length; i++) {
-        feeShares[i] += participantFeeShares[i];
-      }
-    }
-
-    // Distribute the discount the same way (positive cents, subtracted below)
-    const totalDiscount = calculateBillDiscount(discountRows, billSubtotal);
-    const discountShares = distributeWithRemainder(
-      totalDiscount,
-      allSubtotals,
-    ).slice(0, -1);
-
-    // 6. Calculate tip based on type (always on pre-discount amounts)
-    // For percent types, calculate individually; for manual, distribute with remainder
-    let tipShares: number[];
-    if (tipType === "manual") {
-      const allTipShares = distributeWithRemainder(tipValue, allSubtotals);
-      tipShares = allTipShares.slice(0, -1);
-    } else {
-      tipShares = participants.map((p, i) => {
-        const data = participantData.get(p._id);
-        if (!data) return 0;
-        return calculateTipShare(
-          data.subtotal,
-          feeShares[i],
-          groupSubtotal,
-          totalFees,
-          tipType,
-          tipValue,
-        );
-      });
-    }
-
-    // 7. Build results sorted by joinedAt (host first)
-    const sortedParticipants = [...participants].sort(
-      (a, b) => a.joinedAt - b.joinedAt,
-    );
-
-    const results = sortedParticipants.map((participant) => {
-      const originalIndex = participants.findIndex(
-        (p) => p._id === participant._id,
-      );
-      const data = participantData.get(participant._id) || {
-        subtotal: 0,
-        claimedItems: [],
-      };
-      const tax = feeShares[originalIndex]; // Keep "tax" field name for backward compat
-      const discount = discountShares[originalIndex];
-      const tip = tipShares[originalIndex];
-
-      return {
-        participantId: participant._id,
-        name: participant.name,
-        isHost: participant.isHost,
-        subtotal: data.subtotal,
-        tax, // Renamed semantically to "fees" share, but keep field name for UI compat
-        discount, // Share of whole-bill discounts (positive cents)
-        tip,
-        total: data.subtotal - discount + tax + tip,
-        claimedItems: data.claimedItems,
-      };
+    const allFees = withLegacyFees(feeTableRows, session);
+    const fees = allFees
+      .filter((f) => f.kind !== "discount")
+      .map((f) => ({ label: f.label, amount: f.amount }));
+    const { tipType, tipState } = readTip(session);
+    const bill = calculateBill({
+      items,
+      fees: allFees,
+      tipType: session.tipType,
+      tipValue: session.tipValue,
     });
 
+    // 5. Split them over the participants, plus a last part for the unclaimed
+    // items, whose share isn't assigned to anyone
+    const parts = participants.map((p) => participantData.get(p._id)!);
     const unclaimedTotal = unclaimedItems.reduce(
       (sum, item) => sum + item.price,
       0,
     );
+    const shares = splitBill(
+      bill,
+      fees.map((fee) => fee.amount),
+      tipType,
+      [
+        ...parts,
+        { subtotal: unclaimedTotal, itemCount: unclaimedItems.length },
+      ],
+    );
+
+    // 6. Build results
+    const results = participants.map((participant, i) => ({
+      participantId: participant._id,
+      name: participant.name,
+      isHost: participant.isHost,
+      notJoined: participant.addedByHost === true,
+      subtotal: parts[i].subtotal,
+      tax: shares[i].fees, // Share of all fees; named "tax" for old pages
+      discount: shares[i].discount, // Positive cents
+      tip: shares[i].tip,
+      total: shares[i].total,
+      claimedItems: parts[i].claimedItems,
+    }));
 
     return {
       participants: results,
+      itemCount: items.length,
       unclaimedTotal,
       unclaimedItems,
-      groupSubtotal,
-      totalTax: totalFees, // Keep "totalTax" field name for backward compat
-      totalDiscount, // Applied to the whole bill, after the cap
+      groupSubtotal, // Claimed items only
+      wholeBill: bill.total, // Unclaimed items included
+      claimedSoFar: results.reduce((sum, p) => sum + p.total, 0),
+      totalTax: bill.fees, // Named "tax" for old pages
+      totalDiscount: bill.discount, // After the cap
       tipType,
-      tipValue,
-      fees, // NEW: Array of fees for UI display
+      tipState,
+      tipValue: session.tipValue ?? 0, // tipState tells "not set" from 0
+      fees,
     };
   },
 });

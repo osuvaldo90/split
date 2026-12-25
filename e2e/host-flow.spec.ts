@@ -72,12 +72,10 @@ test.describe("Host Flow", () => {
     // Wait for tab content to load - look for the Tip section header
     await expect(page.locator("h3:has-text('Tip')")).toBeVisible();
 
-    // The tip input is a percent input (adjacent to % sign) when in percent_subtotal mode.
-    // It is the only decimal input with placeholder "0" (fee amounts and the
-    // manual tip use "0.00").
-    const tipInput = page.locator(
-      'input[inputmode="decimal"][placeholder="0"]',
-    );
+    // A new bill's tip is a percentage that nobody has set
+    const tipInput = page.getByRole("textbox", { name: "Tip in percent" });
+    await expect(tipInput).toHaveValue("");
+    await expect(page.getByText("Tip total:")).toHaveCount(0);
     await tipInput.fill("20");
     await tipInput.blur();
 
@@ -118,14 +116,14 @@ test.describe("Host Flow", () => {
     await page.getByRole("link", { name: "Totals" }).click();
     await expect(page).toHaveURL(/\/bill\/[A-Z0-9]{6}\/summary/);
 
-    // Verify Alice's participant card shows with name and total
-    const aliceCard = page
-      .locator(".rounded-lg.border-2")
-      .filter({ hasText: "Alice" });
-    await expect(aliceCard).toBeVisible();
-    // The total should include the claimed item ($10.00)
-    // Use .first() since the value appears in multiple places (main total and breakdown)
-    await expect(aliceCard.locator("text=$10.00").first()).toBeVisible();
+    // Alice's own share: the claimed item, twice (the total and "Your items")
+    const share = page.getByRole("region", { name: "Your share so far" });
+    await expect(share.getByText("$10.00", { exact: true })).toHaveCount(2);
+    await expect(
+      share.getByText("Your items", { exact: true }).locator(".."),
+    ).toContainText("$10.00");
+    // Nobody else is on the bill
+    await expect(page.getByText("Everyone else")).toHaveCount(0);
   });
 
   test("E2E-12: can add a discount and see it in the summary", async ({
@@ -178,15 +176,16 @@ test.describe("Host Flow", () => {
 
     // Summary shows the discount as its own entry and in the total
     await page.getByRole("link", { name: "Totals" }).click();
-    const aliceCard = page
-      .locator(".rounded-lg.border-2")
-      .filter({ hasText: "Alice" });
-    await expect(aliceCard).toContainText("Discount -$20.00");
-    await expect(aliceCard).toContainText("Taxes & Fees $0.00");
-    await expect(aliceCard.getByText("$30.00", { exact: true })).toBeVisible();
-    await expect(page.getByText("Group Total").locator("..")).toContainText(
-      "$30.00",
-    );
+    const share = page.getByRole("region", { name: "Your share so far" });
+    const row = (label: string) =>
+      share.getByText(label, { exact: true }).locator("..");
+    await expect(row("Your items")).toContainText("$50.00");
+    await expect(row("Discount")).toContainText("-$20.00");
+    await expect(row("Taxes & Fees")).toContainText("None added");
+    await expect(share.getByText("$30.00", { exact: true })).toBeVisible();
+    await expect(
+      page.locator(".rounded-lg").filter({ hasText: "Whole bill" }),
+    ).toContainText("$30.00");
   });
 
   test("E2E-13: guest sees the Discounts section only when there is a discount", async ({

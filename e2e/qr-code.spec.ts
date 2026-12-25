@@ -176,6 +176,10 @@ test.describe("QR code", () => {
 
     await page.getByRole("link", { name: "Tax & Tip" }).click();
     await expect(page).toHaveURL(`/bill/${code}/taxtip`);
+    // This tab is shorter, so showing it changes the scroll position
+    await expect(
+      page.getByRole("heading", { name: "Taxes & Fees" }),
+    ).toBeVisible();
     await expectPanelKeepsPlace(page, code);
     await expectActiveTab(page, "Tax & Tip");
     await expect(
@@ -194,9 +198,9 @@ test.describe("QR code", () => {
       await expect(guest.page).toHaveURL(`/bill/${code}/summary`);
       await expectPanelKeepsPlace(guest.page, code);
       await expectActiveTab(guest.page, "Totals");
-      // Their card in the per-person breakdown
+      // What Totals shows for a bill without items
       await expect(
-        guest.page.getByRole("button").filter({ hasText: "Guest" }),
+        guest.page.getByRole("heading", { name: "Nothing to split yet" }),
       ).toBeVisible();
     } finally {
       await guest.context.close();

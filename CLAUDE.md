@@ -87,7 +87,8 @@ PR descriptions:
 
 - `schema.ts` — Data model: `sessions`, `participants`, `items`, `claims`, `fees`
 - `fees` table — Taxes, fees and whole-bill discounts (`kind: "discount"`, amount stored positive; missing `kind` = fee). Tips use pre-discount amounts
-- `calculations.ts` — Pure tax/tip/discount distribution logic (heavily tested)
+- `calculations.ts` — Pure tax/tip/discount distribution logic (heavily tested). `calculateBill` is the only place the whole bill is worked out (used by both Totals and Tax & Tip), and `splitBill` splits it so the shares add up to it exactly
+- Tip states (`readTip`): missing `tipValue` = not set yet, 0 = no tip, anything else = set. Never show a tip that isn't set as $0.00
 - `sessions.ts` / `participants.ts` / `items.ts` / `claims.ts` / `fees.ts` — CRUD mutations and queries
 - `actions/parseReceipt.ts` — Calls Claude Vision API with Structured Outputs, confidence threshold 0.7+
 - `scanLimit.ts` — Daily receipt scan limits (whole app: `SCAN_DAILY_LIMIT`, per bill: 10; the day starts at 10:00 UTC). `parseReceipt` counts each scan here before calling Claude. Reaching a limit is returned, not thrown, so it isn't an error; one alert at half the app's limit and one at the limit
@@ -99,8 +100,8 @@ PR descriptions:
 - `pages/Home.tsx` — Create/join sessions, local history via `lib/billHistory.ts`
 - `pages/Session.tsx` — Main bill workspace; manages receipt processing state machine
 - `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
-- `components/Summary.tsx` — Per-person breakdown (subtotal + proportional discount/tax/tip)
-- `components/TaxTipSettings.tsx` — Configure fees, discounts and tip (tip: percent of subtotal, percent of total, or fixed)
+- `components/Summary.tsx` — The Totals tab: what keeps the bill from being final, your own share, everyone else's, and the whole bill
+- `components/TaxTipSettings.tsx` — Configure fees, discounts and tip (one box with a % / $ switch; a percentage can include taxes & fees or not). `lib/useTipEditor.ts` holds the tip box's state and saving
 
 ### Environment Variables
 

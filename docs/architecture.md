@@ -43,7 +43,7 @@ const shares = calculateItemShare(1000, 3); // [334, 333, 333]
 ```
 
 - First N claimants get the extra cents when division is uneven
-- Unclaimed items show a warning but don't block the flow
+- Unclaimed items keep the bill from being final on Totals but don't block the flow
 - Claims stored as separate records (not an array) for efficient queries
 
 ### Real-time Sync (Convex)
@@ -103,16 +103,31 @@ All prices stored as integers (cents) to avoid floating point issues.
 
 ### Proportional Distribution
 
-Tax and tip distributed by each participant's share of the claimed subtotal.
+`calculateBill` works out the whole bill (items - discount + fees + tip), unclaimed items included. Totals and Tax & Tip both use it, so they always show the same number. `splitBill` then splits the discount, each fee and the tip by each participant's share of the whole items subtotal. What nobody has claimed is one more part, whose share isn't charged to anyone.
 
 ```typescript
-// distributeWithRemainder ensures sum equals total exactly
-const taxShares = distributeWithRemainder(totalTax, participantSubtotals);
+const bill = calculateBill({ items, fees, tipType, tipValue });
+// One share per part; their totals add up to bill.total exactly
+const shares = splitBill(bill, feeAmounts, tipType, [...people, unclaimed]);
 ```
 
 - Uses largest-fractional-remainder method for rounding
 - Guarantees no penny left behind or created
-- Same helper used for tax, tip, and auto-gratuity
+- A percentage tip is rounded once, on the whole bill, then split in proportion to what it is a percentage of
+- When every item is free, fees and a dollar tip are split as if the items all cost the same
+- Old bills keep their tax and gratuity on the session; `withLegacyFees` treats them as fees
+
+### Tip States
+
+| Saved `tipValue` | State   | Shown as                      |
+| ---------------- | ------- | ----------------------------- |
+| missing          | not set | "Not set yet", never as $0.00 |
+| 0                | no tip  | "No tip"                      |
+| any other value  | set     | The amount                    |
+
+- `tipType` is `percent_total` (% of items, taxes & fees; the default), `percent_subtotal` (% of items) or `manual` (cents)
+- `sessions.updateTip` without a `tipValue` saves "not set"; switching between % and $ does that too
+- The bill is final when the tip is set (0 counts) and every item is claimed
 
 ### Daily Scan Limit
 
@@ -140,17 +155,17 @@ See `.planning/phases/11-security-review/SECURITY-AUDIT.md` for the full securit
 
 ## Key Files
 
-| File                               | Purpose                          |
-| ---------------------------------- | -------------------------------- |
-| `convex/schema.ts`                 | Data model definition            |
-| `convex/calculations.ts`           | Tax/tip distribution logic       |
-| `convex/validation.ts`             | Input validation helpers         |
-| `convex/claims.ts`                 | Claim/unclaim mutations          |
-| `convex/scanLimit.ts`              | Daily receipt scan limits        |
-| `convex/sessions.ts`               | Session CRUD and code generation |
-| `src/components/Summary.tsx`       | Per-person total breakdown       |
-| `src/components/ClaimableItem.tsx` | Item claiming UI                 |
-| `src/components/InlineItem.tsx`    | Inline item editing              |
+| File                               | Purpose                                |
+| ---------------------------------- | -------------------------------------- |
+| `convex/schema.ts`                 | Data model definition                  |
+| `convex/calculations.ts`           | Tax/tip distribution logic             |
+| `convex/validation.ts`             | Input validation helpers               |
+| `convex/claims.ts`                 | Claim/unclaim mutations                |
+| `convex/scanLimit.ts`              | Daily receipt scan limits              |
+| `convex/sessions.ts`               | Session CRUD and code generation       |
+| `src/components/Summary.tsx`       | Totals: your share, others, whole bill |
+| `src/components/ClaimableItem.tsx` | Item claiming UI                       |
+| `src/components/InlineItem.tsx`    | Inline item editing                    |
 
 ## Design Decisions
 

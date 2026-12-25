@@ -3,6 +3,7 @@ import { useParams, Link, Outlet, useNavigate } from "react-router";
 import { useQuery } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
+import { withLegacyFees } from "../../convex/calculations";
 import JoinGate from "../components/JoinGate";
 import JoinToast from "../components/JoinToast";
 import QrCodeButton from "../components/QrCodeButton";
@@ -11,7 +12,8 @@ import { getStoredParticipant, clearParticipant } from "../lib/sessionStorage";
 import { removeBillFromHistory } from "../lib/billHistory";
 
 export interface Context {
-  fees: Doc<"fees">[];
+  /** Undefined while loading; includes read-only "legacy-" rows */
+  fees: Doc<"fees">[] | undefined;
   participants: Doc<"participants">[];
   session: Doc<"sessions">;
   items: Doc<"items">[];
@@ -100,16 +102,17 @@ export default function Session() {
     session ? { sessionId: session._id } : "skip",
   );
 
-  // Compute display fees with legacy fallback
-  // New sessions: use fees from fees table
-  const displayFees: Doc<"fees">[] = useMemo(() => {
-    // If fees table has entries, use them
-    if (fees && fees.length > 0) {
-      return fees;
-    }
-    // No fees
-    return [];
-  }, [fees, session?.tax]);
+  // Old bills keep their tax and gratuity on the session. Show those as fees
+  // too, with "legacy-" IDs since they have no row in the fees table.
+  const displayFees = useMemo(
+    () =>
+      fees &&
+      (withLegacyFees(fees, {
+        tax: session?.tax,
+        gratuity: session?.gratuity,
+      }) as Doc<"fees">[]),
+    [fees, session?.tax, session?.gratuity],
+  );
 
   // Copy code state
   const [copied, setCopied] = useState(false);

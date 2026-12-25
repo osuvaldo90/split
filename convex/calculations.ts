@@ -1,6 +1,37 @@
 // Pure calculation functions for bill splitting
 // All prices in cents (integers) to avoid floating point issues
 
+export type TipType = "percent_subtotal" | "percent_total" | "manual";
+
+/**
+ * - unset: nobody has set a tip yet
+ * - none: set to 0, so there is deliberately no tip
+ * - set: any other value, even when the tip rounds to $0.00
+ */
+export type TipState = "unset" | "none" | "set";
+
+interface SavedTip {
+  tipType?: TipType;
+  tipValue?: number;
+}
+
+/**
+ * Read a bill's tip. A new bill tips on items, taxes & fees. A value saved
+ * without a type keeps its old meaning, a percentage of items only.
+ */
+export function readTip({ tipType, tipValue }: SavedTip): {
+  tipType: TipType;
+  tipState: TipState;
+} {
+  return {
+    tipType:
+      tipType ??
+      (tipValue === undefined ? "percent_total" : "percent_subtotal"),
+    tipState:
+      tipValue === undefined ? "unset" : tipValue === 0 ? "none" : "set",
+  };
+}
+
 /**
  * Calculate each claimant's share of an item price.
  * Uses Math.floor for division, distributes remainder cents to first claimants.
@@ -61,7 +92,7 @@ export function calculateTipShare(
   participantTax: number,
   groupSubtotal: number,
   _groupTax: number,
-  tipType: "percent_subtotal" | "percent_total" | "manual",
+  tipType: TipType,
   tipValue: number,
 ): number {
   if (tipValue === 0) return 0;
@@ -149,4 +180,129 @@ export function distributeWithRemainder(
   }
 
   return shares;
+}
+
+export interface LegacyFee {
+  _id: "legacy-tax" | "legacy-gratuity";
+  label: string;
+  amount: number;
+  kind?: undefined;
+}
+
+/**
+ * The bill's fee and discount rows, plus the amounts that old bills saved on
+ * the session: the tax (only while there are no fee rows; discounts don't
+ * count) and the automatic gratuity.
+ */
+export function withLegacyFees<T extends { kind?: "fee" | "discount" }>(
+  rows: T[],
+  session: { tax?: number; gratuity?: number },
+): (T | LegacyFee)[] {
+  const all: (T | LegacyFee)[] = [...rows];
+  if (session.tax && rows.every((row) => row.kind === "discount")) {
+    all.push({ _id: "legacy-tax", label: "Tax", amount: session.tax });
+  }
+  if (session.gratuity) {
+    all.push({
+      _id: "legacy-gratuity",
+      label: "Gratuity",
+      amount: session.gratuity,
+    });
+  }
+  return all;
+}
+
+/** Whole-bill amounts in cents. */
+export interface BillTotals {
+  subtotal: number;
+  discount: number; // Positive, after the cap
+  fees: number;
+  tip: number;
+  total: number;
+}
+
+/**
+ * Calculate the whole bill, unclaimed items included. The only place this is
+ * worked out, so every screen shows the same number.
+ */
+export function calculateBill(
+  bill: {
+    items: { price: number; quantity: number }[];
+    /** Fee and discount rows, from `withLegacyFees` */
+    fees: { amount: number; kind?: "fee" | "discount" }[];
+  } & SavedTip,
+): BillTotals {
+  const subtotal = bill.items.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0,
+  );
+  const discount = calculateBillDiscount(
+    bill.fees.filter((row) => row.kind === "discount"),
+    subtotal,
+  );
+  const fees = bill.fees
+    .filter((row) => row.kind !== "discount")
+    .reduce((sum, fee) => sum + fee.amount, 0);
+
+  const { tipType } = readTip(bill);
+  const tipValue = bill.tipValue ?? 0;
+  const tip =
+    tipType === "manual"
+      ? tipValue
+      : calculateTipShare(subtotal, fees, subtotal, fees, tipType, tipValue);
+
+  return {
+    subtotal,
+    discount,
+    fees,
+    tip,
+    total: subtotal - discount + fees + tip,
+  };
+}
+
+/** What one person has claimed, or everything nobody has. */
+export interface BillPart {
+  subtotal: number; // Cents
+  /** Items claimed, counting a shared item as a fraction */
+  itemCount: number;
+}
+
+/**
+ * Split the whole bill's discount, fees and tip over the parts, which must
+ * cover every item. The last part is what nobody has claimed. The parts'
+ * totals add up to `bill.total` exactly.
+ */
+export function splitBill(
+  bill: BillTotals,
+  feeAmounts: number[],
+  tipType: TipType,
+  parts: BillPart[],
+): Omit<BillTotals, "subtotal">[] {
+  // When every item is free, split as if they all cost the same
+  const weights: number[] = parts.map((part) =>
+    bill.subtotal > 0 ? part.subtotal : part.itemCount,
+  );
+  // Without any items, the fees and tip aren't anyone's yet
+  if (!weights.some((weight) => weight > 0)) weights[weights.length - 1] = 1;
+
+  const fees = parts.map(() => 0);
+  for (const amount of feeAmounts) {
+    distributeWithRemainder(amount, weights).forEach((share, i) => {
+      fees[i] += share;
+    });
+  }
+  const discounts = distributeWithRemainder(bill.discount, weights);
+  const tips = distributeWithRemainder(
+    bill.tip,
+    tipType === "percent_total"
+      ? parts.map((part, i) => part.subtotal + fees[i])
+      : weights,
+  );
+
+  return parts.map((part, i) => ({
+    discount: discounts[i],
+    fees: fees[i],
+    tip: tips[i],
+    total: part.subtotal - discounts[i] + fees[i] + tips[i],
+  }));
 }
