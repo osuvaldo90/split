@@ -50,7 +50,7 @@ export default defineScenario({
           tipValue: 1000,
         });
         // Bob has $21 of the $30 claimed, so $7.00 of the $10 tip.
-        await page.getByText("Tip $7.00").waitFor();
+        await page.getByText("$7.00", { exact: true }).waitFor();
       },
       fullPage: true,
     },

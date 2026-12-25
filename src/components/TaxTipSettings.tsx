@@ -1,12 +1,11 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useMutation } from "../lib/convex";
-import { useOutletContext } from "react-router";
+import { useLocation, useNavigate, useOutletContext } from "react-router";
 import { api } from "../../convex/_generated/api";
-import {
-  calculateBillDiscount,
-  calculateTipShare,
-} from "../../convex/calculations";
-import { formatDiscount } from "../lib/money";
+import { calculateBill, readTip } from "../../convex/calculations";
+import { formatDiscount, formatMoney, formatTip } from "../lib/money";
+import { FOCUS_RING } from "../lib/styles";
+import { useTipEditor } from "../lib/useTipEditor";
 import { Context } from "../pages/Session";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 
@@ -16,10 +15,26 @@ interface FeeEditState {
   amount: string;
 }
 
+type LoadedContext = Context & { fees: Doc<"fees">[] };
+
 export default function TaxTipSettings() {
   const context: Context = useOutletContext();
-  const { session, currentParticipantId, isHost, groupSubtotal, fees } =
-    context;
+  const { currentParticipantId, items, fees } = context;
+
+  // Until it's known who is looking, the host would see the guest's view
+  if (!currentParticipantId || !items || !fees) {
+    return (
+      <div className="text-center py-8">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto"></div>
+        <p className="mt-3 text-gray-600">Loading tax & tip...</p>
+      </div>
+    );
+  }
+  return <TaxTipForm context={{ ...context, fees }} />;
+}
+
+function TaxTipForm({ context }: { context: LoadedContext }) {
+  const { session, currentParticipantId, isHost, items, fees } = context;
 
   // Local state for fee editing - keyed by fee ID
   const [feeInputs, setFeeInputs] = useState<Map<string, FeeEditState>>(
@@ -30,22 +45,20 @@ export default function TaxTipSettings() {
   const newFeeIdRef = useRef<string | null>(null);
   const newFeeLabelInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Gratuity and tip state (unchanged from before)
-  const [gratuityInput, setGratuityInput] = useState(
-    session.gratuity !== undefined
-      ? (session.gratuity / 100).toFixed(2)
-      : "0.00",
-  );
-  const [tipType, setTipType] = useState<
-    "percent_subtotal" | "percent_total" | "manual"
-  >(session.tipType ?? "percent_subtotal");
-  const [tipInput, setTipInput] = useState(
-    session.tipValue !== undefined
-      ? tipType === "manual"
-        ? (session.tipValue / 100).toFixed(2)
-        : session.tipValue.toString()
-      : "",
-  );
+  const tip = useTipEditor(session, currentParticipantId);
+  const tipInputRef = useRef<HTMLInputElement | null>(null);
+
+  // "Set tip" on Totals lands in the tip box. Clearing the state makes it
+  // happen once, not again on a refresh or when going back.
+  const location = useLocation();
+  const navigate = useNavigate();
+  useLayoutEffect(() => {
+    if (!location.state?.focusTip) return;
+    tipInputRef.current?.focus({ preventScroll: true });
+    // Centered, so it isn't behind the header or the tab bar
+    tipInputRef.current?.scrollIntoView({ block: "center" });
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location, navigate]);
 
   // Sync fee inputs when fees change externally
   useEffect(() => {
@@ -70,24 +83,6 @@ export default function TaxTipSettings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fees]);
 
-  // Sync gratuity and tip when session changes
-  useEffect(() => {
-    setGratuityInput(
-      session.gratuity !== undefined
-        ? (session.gratuity / 100).toFixed(2)
-        : "0.00",
-    );
-    const newTipType = session.tipType ?? "percent_subtotal";
-    setTipType(newTipType);
-    setTipInput(
-      session.tipValue !== undefined
-        ? newTipType === "manual"
-          ? (session.tipValue / 100).toFixed(2)
-          : session.tipValue.toString()
-        : "",
-    );
-  }, [session.gratuity, session.tipType, session.tipValue]);
-
   // Auto-focus newly added fee label input
   useEffect(() => {
     if (newFeeIdRef.current && newFeeLabelInputRef.current) {
@@ -101,25 +96,28 @@ export default function TaxTipSettings() {
   const addFee = useMutation(api.fees.add);
   const updateFee = useMutation(api.fees.update);
   const removeFee = useMutation(api.fees.remove);
-  const updateTip = useMutation(api.sessions.updateTip);
 
   // Discounts share the fees table but have their own section and total
   const feeRows = fees.filter((fee) => fee.kind !== "discount");
   const discountRows = fees.filter((fee) => fee.kind === "discount");
-  const appliedDiscount = calculateBillDiscount(discountRows, groupSubtotal);
 
-  // Calculate total fees for preview
-  const totalFees = feeRows.reduce(
-    (sum: number, fee: Doc<"fees">) => sum + fee.amount,
-    0,
-  );
+  // Follows what is in the tip box while the host types
+  const { tipState } = readTip(tip);
+  const isPercent = tip.tipType !== "manual";
+  const tipsOnFees = tip.tipType === "percent_total";
+  const bill = calculateBill({
+    items,
+    fees,
+    tipType: tip.tipType,
+    tipValue: tip.tipValue,
+  });
   const sections = [
     {
       kind: "fee" as const,
       title: "Taxes & Fees",
       rows: feeRows,
       totalLabel: "Total taxes & fees:",
-      total: `$${(totalFees / 100).toFixed(2)}`,
+      total: formatMoney(bill.fees),
     },
     {
       kind: "discount" as const,
@@ -129,24 +127,6 @@ export default function TaxTipSettings() {
       total: formatDiscount(discountRows.reduce((sum, d) => sum + d.amount, 0)),
     },
   ];
-  const currentGratuity = gratuityInput
-    ? Math.round(parseFloat(gratuityInput) * 100) || 0
-    : 0;
-  const currentTipValue = tipInput
-    ? tipType === "manual"
-      ? Math.round(parseFloat(tipInput) * 100) || 0
-      : parseFloat(tipInput) || 0
-    : 0;
-
-  // Calculate total tip amount for preview
-  const tipPreview = calculateTipShare(
-    groupSubtotal,
-    totalFees,
-    groupSubtotal,
-    totalFees,
-    tipType,
-    currentTipValue,
-  );
 
   // Fee handlers
   function handleFeeInputChange(
@@ -203,50 +183,6 @@ export default function TaxTipSettings() {
     if (!currentParticipantId) return;
     await removeFee({
       feeId,
-      participantId: currentParticipantId,
-    });
-  }
-
-  // Tip handlers
-  async function handleTipTypeChange(
-    newType: "percent_subtotal" | "percent_total" | "manual",
-  ) {
-    if (!currentParticipantId) return;
-    const oldType = tipType;
-    setTipType(newType);
-
-    const switchingToManual = newType === "manual" && oldType !== "manual";
-    const switchingFromManual = newType !== "manual" && oldType === "manual";
-
-    if (switchingToManual || switchingFromManual) {
-      setTipInput("");
-      await updateTip({
-        sessionId: session._id,
-        tipType: newType,
-        tipValue: 0,
-        participantId: currentParticipantId,
-      });
-    } else {
-      const currentValue = parseFloat(tipInput) || 0;
-      await updateTip({
-        sessionId: session._id,
-        tipType: newType,
-        tipValue: currentValue,
-        participantId: currentParticipantId,
-      });
-    }
-  }
-
-  async function handleTipBlur() {
-    if (!currentParticipantId) return;
-    const tipValue =
-      tipType === "manual"
-        ? Math.round(parseFloat(tipInput) * 100) || 0
-        : parseFloat(tipInput) || 0;
-    await updateTip({
-      sessionId: session._id,
-      tipType,
-      tipValue,
       participantId: currentParticipantId,
     });
   }
@@ -392,146 +328,161 @@ export default function TaxTipSettings() {
       <div className="p-4 bg-gray-50 rounded-lg">
         <div className="flex justify-between items-center mb-3">
           <h3 className="font-semibold text-gray-800">Tip</h3>
-          {!isHost && (
+          {!isHost ? (
             <span className="text-xs text-gray-500">(set by host)</span>
-          )}
+          ) : tipState === "unset" ? (
+            <span className="text-sm font-semibold text-amber-700">
+              Not set yet
+            </span>
+          ) : tipState === "none" ? (
+            <span className="text-sm font-medium text-gray-700">No tip</span>
+          ) : null}
         </div>
 
         {isHost ? (
-          <div className="space-y-4">
-            {/* Tip Type Selection */}
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => handleTipTypeChange("percent_subtotal")}
-                className={`px-3 py-2 rounded-md text-sm transition-colors ${
-                  tipType === "percent_subtotal"
-                    ? "bg-blue-500 text-white"
-                    : "bg-gray-200 text-gray-700 hover:bg-gray-300"
-                }`}
+          <>
+            <div className="flex items-center gap-2">
+              <input
+                ref={tipInputRef}
+                type="text"
+                inputMode="decimal"
+                value={tip.text}
+                onChange={(e) => tip.setText(e.target.value)}
+                onBlur={tip.save}
+                onFocus={(e) => e.target.select()}
+                aria-label={isPercent ? "Tip in percent" : "Tip in dollars"}
+                aria-describedby="tip-hint tip-error"
+                className="flex-1 min-w-0 min-h-[48px] px-3 py-2 bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-lg"
+              />
+              <div
+                role="group"
+                aria-label="Tip unit"
+                className="grid grid-cols-2 shrink-0 w-28 p-0.5 bg-gray-200 rounded-md"
               >
-                % on subtotal
-              </button>
-              <button
-                onClick={() => handleTipTypeChange("percent_total")}
-                className={`px-3 py-2 rounded-md text-sm transition-colors ${
-                  tipType === "percent_total"
-                    ? "bg-blue-500 text-white"
-                    : "bg-gray-200 text-gray-700 hover:bg-gray-300"
-                }`}
-              >
-                % on subtotal + tax
-              </button>
-              <button
-                onClick={() => handleTipTypeChange("manual")}
-                className={`px-3 py-2 rounded-md text-sm transition-colors ${
-                  tipType === "manual"
-                    ? "bg-blue-500 text-white"
-                    : "bg-gray-200 text-gray-700 hover:bg-gray-300"
-                }`}
-              >
-                Manual amount
-              </button>
+                {(
+                  [
+                    ["percent", "%", "Percent (%)", isPercent],
+                    ["dollars", "$", "Dollars ($)", !isPercent],
+                  ] as const
+                ).map(([unit, symbol, label, isSelected]) => (
+                  <button
+                    key={unit}
+                    type="button"
+                    onClick={() => tip.switchUnit(unit)}
+                    aria-label={label}
+                    aria-pressed={isSelected}
+                    className={`min-h-[44px] rounded font-medium transition-colors ${FOCUS_RING} ${
+                      isSelected
+                        ? "bg-blue-600 text-white"
+                        : "text-gray-700 hover:bg-gray-300"
+                    }`}
+                  >
+                    {symbol}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Tip Value Input */}
-            <div className="flex items-center gap-2">
-              {tipType === "manual" ? (
-                <>
-                  <span className="text-gray-500">$</span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={tipInput}
-                    onChange={(e) =>
-                      setTipInput(e.target.value.replace(/[^0-9.]/g, ""))
-                    }
-                    onBlur={handleTipBlur}
-                    onFocus={(e) => e.target.select()}
-                    placeholder="0.00"
-                    className="w-28 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            {tip.error && (
+              <p
+                id="tip-error"
+                role="alert"
+                className="mt-2 text-sm text-red-600"
+              >
+                {tip.error}
+              </p>
+            )}
+
+            {tipState === "unset" && (
+              <p id="tip-hint" className="mt-2 text-sm text-gray-600">
+                Enter 0 for no tip.
+              </p>
+            )}
+
+            {isPercent && tipState === "set" && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={tipsOnFees}
+                onClick={() => tip.setTipOnFees(!tipsOnFees)}
+                className={`mt-1 w-full min-h-[44px] flex items-center justify-between gap-3 rounded-md text-left text-sm text-gray-700 ${FOCUS_RING}`}
+              >
+                Tip on taxes & fees too
+                <span
+                  aria-hidden="true"
+                  className={`shrink-0 w-11 h-6 p-0.5 rounded-full transition-colors ${
+                    tipsOnFees ? "bg-blue-600" : "bg-gray-400"
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                      tipsOnFees ? "translate-x-5" : ""
+                    }`}
                   />
-                </>
-              ) : (
-                <>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={tipInput}
-                    onChange={(e) =>
-                      setTipInput(e.target.value.replace(/[^0-9.]/g, ""))
-                    }
-                    onBlur={handleTipBlur}
-                    onFocus={(e) => e.target.select()}
-                    placeholder="0"
-                    className="w-20 min-h-[44px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  />
-                  <span className="text-gray-500">%</span>
-                </>
-              )}
-            </div>
-          </div>
+                </span>
+              </button>
+            )}
+          </>
         ) : (
-          <div className="space-y-2">
-            {/* Read-only display for non-host */}
-            <div className="text-sm text-gray-600">
-              {tipType === "percent_subtotal" &&
-                `${tipInput || 0}% on subtotal`}
-              {tipType === "percent_total" &&
-                `${tipInput || 0}% on subtotal + tax`}
-              {tipType === "manual" &&
-                `$${tipInput ? parseFloat(tipInput).toFixed(2) : "0.00"} fixed amount`}
-            </div>
-          </div>
+          <p
+            className={`text-sm ${
+              tipState === "unset"
+                ? "font-semibold text-amber-700"
+                : "text-gray-600"
+            }`}
+          >
+            {tipState !== "set"
+              ? formatTip(tipState, 0)
+              : !isPercent
+                ? "Set amount"
+                : `${tip.tipValue}% of items${tipsOnFees ? ", taxes & fees" : ""}`}
+          </p>
         )}
 
-        {/* Tip Preview */}
-        {groupSubtotal > 0 && (
-          <div className="mt-3 pt-2 border-t border-gray-200">
+        {/* A percentage has nothing to work on until there are items */}
+        {tipState === "set" && (!isPercent || items.length > 0) && (
+          <div className="mt-2 pt-2 border-t border-gray-200">
             <div className="flex justify-between text-sm">
               <span className="text-gray-600">Tip total:</span>
-              <span className="font-medium">
-                ${(tipPreview / 100).toFixed(2)}
-              </span>
+              <span className="font-medium">{formatMoney(bill.tip)}</span>
             </div>
           </div>
         )}
       </div>
 
-      {/* Grand Total Preview */}
-      {groupSubtotal > 0 && (
+      {/* Whole Bill */}
+      {items.length > 0 && (
         <div className="p-4 bg-blue-50 rounded-lg">
-          <div className="flex justify-between items-center">
-            <span className="font-semibold text-gray-800">Group Total</span>
+          <div className="flex justify-between items-center gap-2">
+            <span className="font-semibold text-gray-800">
+              {tipState === "unset" ? "Whole bill before tip" : "Whole bill"}
+            </span>
             <span className="text-xl font-bold text-blue-600">
-              $
-              {(
-                (groupSubtotal -
-                  appliedDiscount +
-                  totalFees +
-                  currentGratuity +
-                  tipPreview) /
-                100
-              ).toFixed(2)}
+              {formatMoney(bill.total)}
             </span>
           </div>
           <div className="mt-1.5 text-sm text-gray-600 space-y-1">
             <div className="flex justify-between">
               <span>Subtotal:</span>
-              <span>${(groupSubtotal / 100).toFixed(2)}</span>
+              <span>{formatMoney(bill.subtotal)}</span>
             </div>
-            {appliedDiscount > 0 && (
+            {bill.discount > 0 && (
               <div className="flex justify-between">
                 <span>Discount:</span>
-                <span>{formatDiscount(appliedDiscount)}</span>
+                <span>{formatDiscount(bill.discount)}</span>
               </div>
             )}
             <div className="flex justify-between">
               <span>Taxes & Fees:</span>
-              <span>${(totalFees / 100).toFixed(2)}</span>
+              <span>{formatMoney(bill.fees)}</span>
             </div>
-            <div className="flex justify-between">
+            <div
+              className={`flex justify-between ${
+                tipState === "unset" ? "text-amber-700" : ""
+              }`}
+            >
               <span>Tip:</span>
-              <span>${(tipPreview / 100).toFixed(2)}</span>
+              <span>{formatTip(tipState, bill.tip)}</span>
             </div>
           </div>
         </div>

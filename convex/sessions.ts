@@ -70,7 +70,8 @@ export const create = mutation({
   },
 });
 
-// Update tip settings (host only)
+// Update tip settings (host only). Leaving out tipValue saves "not set yet",
+// which is different from 0 ("no tip").
 export const updateTip = mutation({
   args: {
     sessionId: v.id("sessions"),
@@ -80,7 +81,7 @@ export const updateTip = mutation({
       v.literal("percent_total"),
       v.literal("manual"),
     ),
-    tipValue: v.number(),
+    tipValue: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const participant = await ctx.db.get(args.participantId);
@@ -92,8 +93,10 @@ export const updateTip = mutation({
     }
 
     // Validate tip value based on type
-    let validatedTipValue: number;
-    if (args.tipType === "manual") {
+    let validatedTipValue: number | undefined;
+    if (args.tipValue === undefined) {
+      validatedTipValue = undefined; // Removes the saved value
+    } else if (args.tipType === "manual") {
       validatedTipValue = validateMoney(args.tipValue, "Tip amount");
     } else {
       validatedTipValue = validateTipPercent(args.tipValue);

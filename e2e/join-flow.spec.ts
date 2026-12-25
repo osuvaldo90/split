@@ -171,15 +171,17 @@ test.describe("Join Flow", () => {
       // 3. Navigate to the Totals tab
       await guestPage.getByRole("link", { name: "Totals" }).click();
 
-      // 4. Verify Carol's participant card shows with correct total
-      // Carol's card should have $20.00 (font-bold for total)
-      const carolCard = guestPage
-        .locator(".rounded-lg.border-2")
-        .filter({ hasText: "Carol" });
-      await expect(carolCard).toBeVisible();
+      // 4. Carol's own share is the claimed item, both as the total and
+      // under "Your items"
+      const share = guestPage.getByRole("region", {
+        name: "Your share so far",
+      });
+      await expect(share.getByText("$20.00", { exact: true })).toHaveCount(2);
 
-      // 5. Verify the total includes $20.00 (the claimed item)
-      await expect(carolCard.locator("text=$20.00").first()).toBeVisible();
+      // 5. The host, who claimed nothing, is listed under everyone else
+      await expect(
+        guestPage.getByRole("button", { name: "Host host $0.00" }),
+      ).toBeVisible();
     } finally {
       await hostContext.close();
       await guestContext.close();

@@ -126,6 +126,51 @@ describe("sessions authorization", () => {
         }),
       ).rejects.toThrow("Participant not in this session");
     });
+
+    it("saves a tip as not set, and only for the bill's host", async () => {
+      const t = convexTest(schema);
+      const bill = await t.mutation(api.sessions.create, { hostName: "Host" });
+      const other = await t.mutation(api.sessions.create, { hostName: "Eve" });
+      const { sessionId, hostParticipantId } = bill;
+      const guestId = await t.mutation(api.participants.join, {
+        sessionId,
+        name: "Guest",
+      });
+      const savedTip = async () => {
+        const session = await t.run((ctx) => ctx.db.get(sessionId));
+        return { type: session?.tipType, value: session?.tipValue };
+      };
+
+      // The call an old page makes, always with a number
+      await t.mutation(api.sessions.updateTip, {
+        sessionId,
+        participantId: hostParticipantId,
+        tipType: "percent_subtotal",
+        tipValue: 20,
+      });
+      for (const [participantId, message] of [
+        [guestId, "Only the host can modify bill settings"],
+        [other.hostParticipantId, "Participant not in this session"],
+      ] as const) {
+        await expect(
+          t.mutation(api.sessions.updateTip, {
+            sessionId,
+            participantId,
+            tipType: "manual",
+          }),
+        ).rejects.toThrow(message);
+      }
+      expect(await savedTip()).toEqual({ type: "percent_subtotal", value: 20 });
+
+      await t.mutation(api.sessions.updateTip, {
+        sessionId,
+        participantId: hostParticipantId,
+        tipType: "manual",
+      });
+      expect(await savedTip()).toEqual({ type: "manual", value: undefined });
+      const session = await t.run((ctx) => ctx.db.get(sessionId));
+      expect(session).not.toHaveProperty("tipValue");
+    });
   });
 
   describe("updateTax", () => {

@@ -712,11 +712,9 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await guestPage.getByRole("link", { name: "Totals" }).click();
       await expect(
         guestPage
-          .locator(".rounded-lg.border-2")
-          .filter({ hasText: "John" })
-          .locator("text=$30.00")
-          .first(),
-      ).toBeVisible();
+          .getByRole("region", { name: "Your share so far" })
+          .getByText("$30.00", { exact: true }),
+      ).toHaveCount(2);
     } finally {
       await host.context.close();
       await guestContext.close();

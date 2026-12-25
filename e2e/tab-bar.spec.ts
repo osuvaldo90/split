@@ -58,11 +58,11 @@ test.describe("Bottom tab bar", () => {
     );
 
     await page.getByRole("link", { name: "Totals" }).click();
-    await page.getByRole("button").filter({ hasText: "Alice" }).click();
+    await page.getByRole("button", { name: "See your items" }).click();
     await expect(page.getByText("Dish 10")).toBeVisible();
     await expectClearOfTabBar(
       page,
-      page.locator(".rounded-lg").filter({ hasText: "Group Total" }),
+      page.locator(".rounded-lg").filter({ hasText: "Whole bill" }),
     );
   });
 });
