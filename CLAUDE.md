@@ -47,9 +47,10 @@ PR descriptions:
 
 - Keep it extremely concise.
 - Describe what changed in the app at a product level (what users see or can do), never code-level changes (files, functions, refactors).
-- No attribution footer: no "Generated with Claude Code" line and no Claude Code session link. The description ends with the Evidence part.
 - End with an **Evidence** part: the proof the work is complete, from the `CLEAN` verification round. For example "Verifiers came back clean (2 rounds)", "Unit tests pass (87)" or screenshots; not limited to these. State anything that was not verified.
 - Embed screenshots from `pr-evidence/` with an absolute github.com URL (so it renders in private repos) pinned to the pushed commit's SHA (so it survives branch deletion and squash merges): `![caption](https://github.com/<owner>/<repo>/raw/<sha>/pr-evidence/<topic>/<file>.png)`.
+- Keep each screenshot's repo path, from `pr-evidence/` through `.png`, to 60 characters or fewer: give files short names when copying them into `pr-evidence/`. Longer image links have been rewritten into broken text when the description was saved.
+- After every save of a description with screenshots, and before calling the PR ready, check the PR as GitHub renders it: `gh api repos/<owner>/<repo>/pulls/<n> -H "Accept: application/vnd.github.full+json" --jq .body_html` must show one `<img>` per screenshot, and each image URL must load (`curl -sL -o /dev/null -w '%{http_code} %{content_type}' <url>` prints `200 image/png`). Fix any broken ones and check again.
 
 ## Architecture
 
