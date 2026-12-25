@@ -29,12 +29,13 @@ To run a single test file: `npx vitest run convex/calculations.test.ts`
 
 ## Change Process: Refine, Implement, then Verify (up to 3 rounds)
 
-Every change to this repo (code, tests, config or docs, including this file) must follow the `refine-implement-verify` skill at `.claude/skills/refine-implement-verify/SKILL.md`. Invoke it with the Skill tool before starting, or read that file if the Skill tool is unavailable. It holds the orchestrator's process; the subagents' instructions are in `refiner.md`, `implementer.md` and `verifier.md` in the same folder. The non-negotiables:
+Every non-trivial change to this repo (code, tests, config or docs, including this file) must follow the `refine-implement-verify` skill at `.claude/skills/refine-implement-verify/SKILL.md`. Invoke it with the Skill tool before starting, or read that file if the Skill tool is unavailable. It holds the orchestrator's process; the subagents' instructions are in `refiner.md`, `implementer.md` and `verifier.md` in the same folder. The non-negotiables:
 
 - The main session only orchestrates: it plans, delegates, relays findings, asks the user, commits and reports, and never edits files (beyond copying screenshot files into `pr-evidence/` at commit), runs builds or runs tests itself.
 - A refiner subagent first checks the ask for gaps, ambiguities and contradictions and writes a spec outside the repo (never committed). Its questions go to the user, and implementing starts only when the spec is `READY`.
 - An implementer subagent makes the change to that spec, then up to 3 verification rounds follow, each run by a fresh verifier subagent that also collects evidence the change works.
 - Commit only after a round returns `CLEAN`; if round 3 still has findings, report the change as UNVERIFIED.
+- Exception: small, simple changes (a typo, a copy tweak, a one-line fix, a small docs edit) may be made directly by the main session, using judgement; run whatever quick check fits (for example lint or the relevant unit test) before committing. When in doubt, use the full workflow.
 - Subagents spawned as refiner, implementer or verifier read their file (`refiner.md`, `implementer.md` or `verifier.md`), follow it and their prompt, and do not invoke the skill.
 
 ## Commits and pull requests
