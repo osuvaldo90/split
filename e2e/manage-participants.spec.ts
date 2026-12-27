@@ -31,11 +31,23 @@ test.describe("Host manages participants", () => {
       await expect(chip(host.page, "Alice")).toContainText("not joined yet");
       await expect(host.page.locator("text=Who's Here (2)")).toBeVisible();
 
-      // Adding the same name again is rejected
+      // The form closes and the hint about claiming for her shows
+      const nameInput = host.page.getByLabel("Person's name");
+      const claimHint = host.page.getByText(
+        "Tap someone who hasn't joined yet to claim items for them.",
+      );
+      await expect(nameInput).toHaveCount(0);
+      await expect(claimHint).toBeVisible();
+
+      // Adding the same name again is rejected, and the form stays open
+      await host.page.click('button:has-text("+ Add person")');
       await host.page.fill('input[aria-label="Person\'s name"]', "alice");
       await host.page.getByRole("button", { name: "Add", exact: true }).click();
       await expect(host.page.locator("text=already taken")).toBeVisible();
-      await host.page.click('button:has-text("Done")');
+      await expect(nameInput).toHaveValue("alice");
+      await host.page.getByRole("button", { name: "Cancel" }).click();
+      await expect(nameInput).toHaveCount(0);
+      await expect(claimHint).toBeVisible();
 
       // A guest joins as "alice" and silently becomes Alice
       const guestPage = await guestContext.newPage();
@@ -154,7 +166,6 @@ test.describe("Host manages participants", () => {
       await host.page.fill('input[aria-label="Person\'s name"]', "Alice");
       await host.page.getByRole("button", { name: "Add", exact: true }).click();
       await expect(chip(host.page, "Alice")).toBeVisible();
-      await host.page.getByRole("button", { name: "Done" }).click();
 
       // Host selects Alice: Claim-for mode starts
       const aliceToggle = chip(host.page, "Alice").locator(
@@ -250,7 +261,6 @@ test.describe("Host manages participants", () => {
       await page.fill('input[aria-label="Person\'s name"]', "Alice");
       await page.getByRole("button", { name: "Add", exact: true }).click();
       await expect(chip(page, "Alice")).toBeVisible();
-      await page.getByRole("button", { name: "Done" }).click();
       await chip(page, "Alice").locator("button[aria-pressed]").click();
 
       const banner = page.getByTestId("claim-for-banner");
@@ -294,7 +304,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
     await page.fill('input[aria-label="Person\'s name"]', name);
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(chip(page, name)).toContainText("not joined yet");
-    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByLabel("Person's name")).toHaveCount(0);
   }
 
   function item(page: Page, name: string) {

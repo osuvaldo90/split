@@ -71,8 +71,7 @@ export default function ParticipantsList({
         name: newName.trim(),
         hostParticipantId: currentParticipantId,
       });
-      // Stay open so the host can add several people in a row
-      setNewName("");
+      closeAddForm();
     } catch (err) {
       setAddError(getErrorMessage(err, "Failed to add person"));
     } finally {
@@ -80,7 +79,7 @@ export default function ParticipantsList({
     }
   }
 
-  function handleCancelAdd() {
+  function closeAddForm() {
     setIsAdding(false);
     setNewName("");
     setAddError(null);
@@ -356,7 +355,7 @@ export default function ParticipantsList({
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleAdd();
-                if (e.key === "Escape") handleCancelAdd();
+                if (e.key === "Escape") closeAddForm();
               }}
               placeholder="Name"
               aria-label="Person's name"
@@ -372,10 +371,10 @@ export default function ParticipantsList({
               {isSubmitting ? "Adding..." : "Add"}
             </button>
             <button
-              onClick={handleCancelAdd}
+              onClick={closeAddForm}
               className="px-3 py-2 text-sm text-gray-600 hover:text-gray-800"
             >
-              Done
+              Cancel
             </button>
           </div>
           {addError && <p className="text-sm text-red-600">{addError}</p>}

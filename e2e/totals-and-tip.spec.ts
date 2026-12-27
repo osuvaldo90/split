@@ -506,7 +506,6 @@ test.describe("Totals and tip", () => {
       await expect(
         host.page.getByTestId("participant-chip").filter({ hasText: "Jules" }),
       ).toBeVisible();
-      await host.page.click('button:has-text("Done")');
       await addItem(host.page, "Nachos", "12.00");
       await addItem(host.page, "Soup", "7.00");
       await claim(host.page, "Nachos", "Dana");
