@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Browser, type Page } from "@playwright/test";
+import { peopleButton } from "./items-top";
 
 // The scan of this fixture is mocked, see convex/e2eReceipt.ts
 const RECEIPT_FIXTURE = path.join(
@@ -33,10 +34,12 @@ test.describe("Restaurant name in Recent Bills", () => {
     return guest;
   }
 
-  async function joinFromLink(guest: Page) {
+  // Shown who is on the bill: folded into the row once it has items
+  async function joinFromLink(guest: Page, { hasItems = false } = {}) {
     await guest.fill("input#join-name", "Bob");
     await guest.click('button:has-text("Join Bill")');
-    await expect(guest.getByText("Who's Here")).toBeVisible();
+    if (hasItems) await expect(peopleButton(guest)).toContainText("2 people");
+    else await expect(guest.getByText("Who's Here")).toBeVisible();
   }
 
   function savedHistory(
@@ -101,7 +104,7 @@ test.describe("Restaurant name in Recent Bills", () => {
     // Only looking at the join screen saves nothing
     expect(await savedHistory(guest)).toEqual([]);
 
-    await joinFromLink(guest);
+    await joinFromLink(guest, { hasItems: true });
     await expectSavedName(guest, code);
     await expectNameAtHome(guest, code);
     await guest.context().close();
@@ -119,7 +122,7 @@ test.describe("Restaurant name in Recent Bills", () => {
     await expect(guest.getByText("Bill found!")).toBeVisible();
     await guest.fill("input#name", "Bob");
     await guest.click('button:has-text("Join Bill")');
-    await expect(guest.getByText("Who's Here")).toBeVisible();
+    await expect(peopleButton(guest)).toContainText("2 people");
 
     await expectSavedName(guest, code);
     await expectNameAtHome(guest, code);

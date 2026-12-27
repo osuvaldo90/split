@@ -1,100 +1,40 @@
-import { useState, useRef } from "react";
-import { useMutation } from "../lib/convex";
-import { reportError } from "../lib/errorReporting";
-import { api } from "../../convex/_generated/api";
-import { Id } from "../../convex/_generated/dataModel";
+import { useState } from "react";
+import { FOCUS_RING } from "../lib/styles";
+
+export type PhotoSource = "camera" | "gallery";
 
 interface ReceiptCaptureProps {
-  sessionId: Id<"sessions">;
-  participantId: Id<"participants">;
-  onUpload: (storageId: Id<"_storage">) => void;
-  disabled?: boolean;
+  // Items a new receipt would replace. With any, it asks first.
+  itemCount: number;
+  isUploading: boolean;
+  // Must open the picker right away: phones only allow it during a tap
+  onPick: (source: PhotoSource) => void;
 }
 
+// The photo buttons. The file inputs are in Items.tsx, because these buttons
+// can go away while the picker is open.
 export default function ReceiptCapture({
-  sessionId,
-  participantId,
-  onUpload,
-  disabled = false,
+  itemCount,
+  isUploading,
+  onPick,
 }: ReceiptCaptureProps) {
-  const [isUploading, setIsUploading] = useState(false);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-  const galleryInputRef = useRef<HTMLInputElement>(null);
+  // The picker to open once the host agrees to replace the items
+  const [asking, setAsking] = useState<PhotoSource | null>(null);
+  if (asking && itemCount === 0) setAsking(null);
 
-  const generateUploadUrl = useMutation(api.receipts.generateUploadUrl);
-  const saveReceiptImage = useMutation(api.receipts.saveReceiptImage);
-
-  async function handleFileSelect(file: File) {
-    setIsUploading(true);
-    try {
-      // Step 1: Get upload URL from Convex
-      const uploadUrl = await generateUploadUrl();
-
-      // Step 2: POST file to the upload URL
-      const result = await fetch(uploadUrl, {
-        method: "POST",
-        headers: { "Content-Type": file.type },
-        body: file,
-      });
-
-      if (!result.ok) {
-        throw new Error(`Upload failed: ${result.statusText}`);
-      }
-
-      const { storageId } = await result.json();
-
-      // Step 3: Save the storage ID to the session
-      await saveReceiptImage({ sessionId, participantId, storageId });
-
-      // Notify parent component
-      onUpload(storageId);
-    } catch (error) {
-      reportError(error);
-    } finally {
-      setIsUploading(false);
-      // Reset file inputs after upload (success or failure)
-      if (cameraInputRef.current) cameraInputRef.current.value = "";
-      if (galleryInputRef.current) galleryInputRef.current.value = "";
-    }
+  function handleTap(source: PhotoSource) {
+    if (itemCount > 0) setAsking(source);
+    else onPick(source);
   }
-
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (file) {
-      handleFileSelect(file);
-    }
-  }
-
-  const isDisabled = disabled || isUploading;
 
   return (
     <div className="flex flex-col gap-2">
-      {/* Camera input - uses capture="environment" to open camera directly on Android */}
-      <input
-        ref={cameraInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        onChange={handleFileChange}
-        className="hidden"
-        disabled={isDisabled}
-      />
-
-      {/* Gallery input - no capture attribute, opens file picker/gallery */}
-      <input
-        ref={galleryInputRef}
-        type="file"
-        accept="image/*"
-        onChange={handleFileChange}
-        className="hidden"
-        disabled={isDisabled}
-      />
-
       {/* Two buttons for explicit camera vs gallery choice - works on all platforms */}
       <div className="flex gap-2">
         <button
-          onClick={() => cameraInputRef.current?.click()}
-          disabled={isDisabled}
+          onClick={() => handleTap("camera")}
+          data-focus-target="take-photo"
+          disabled={isUploading}
           className="flex-1 bg-blue-500 text-white font-medium py-3 px-4 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-blue-600 transition-colors flex items-center justify-center gap-2"
         >
           <svg
@@ -112,8 +52,8 @@ export default function ReceiptCapture({
           {isUploading ? "Uploading..." : "Take Photo"}
         </button>
         <button
-          onClick={() => galleryInputRef.current?.click()}
-          disabled={isDisabled}
+          onClick={() => handleTap("gallery")}
+          disabled={isUploading}
           className="flex-1 bg-gray-100 text-gray-700 font-medium py-3 px-4 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-200 transition-colors flex items-center justify-center gap-2"
         >
           <svg
@@ -131,6 +71,39 @@ export default function ReceiptCapture({
           {isUploading ? "Uploading..." : "Choose Image"}
         </button>
       </div>
+
+      {asking && (
+        <div
+          data-testid="replace-question"
+          className="p-3 bg-red-50 border border-red-200 rounded-lg space-y-2"
+        >
+          <p role="alert" className="text-sm text-gray-800">
+            {itemCount === 1
+              ? "Replace this item with the new receipt?"
+              : `Replace all ${itemCount} items with the new receipt?`}{" "}
+            Everyone's claims will be cleared.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setAsking(null)}
+              className={`min-h-[44px] px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors ${FOCUS_RING}`}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAsking(null);
+                onPick(asking);
+              }}
+              className={`min-h-[44px] px-4 py-2 text-sm font-medium text-white bg-red-500 rounded-lg hover:bg-red-600 active:bg-red-700 transition-colors ${FOCUS_RING}`}
+            >
+              Replace
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

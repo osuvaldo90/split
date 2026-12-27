@@ -5,6 +5,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
+import { openPeople, peopleButton } from "./items-top";
 
 const PHONE = { width: 320, height: 568 };
 
@@ -28,11 +29,17 @@ async function startBill(page: Page, name = "Dana") {
   return page.url().match(/\/bill\/([A-Z0-9]{6})/)![1];
 }
 
-async function joinBill(page: Page, code: string, name: string) {
+/** Joins a bill that has items; `people` counts everyone on it afterwards. */
+async function joinBill(
+  page: Page,
+  code: string,
+  name: string,
+  people: number,
+) {
   await page.goto(`/bill/${code}`);
   await page.fill("input#join-name", name);
   await page.click('button:has-text("Join Bill")');
-  await expect(page.getByText("Who's Here")).toBeVisible();
+  await expect(peopleButton(page)).toContainText(`${people} people`);
 }
 
 function item(page: Page, name: string) {
@@ -153,7 +160,7 @@ test.describe("Totals and tip", () => {
       await addItem(host.page, "Pizza", "152.50");
       await openTab(host.page, "Tax & Tip");
       await addFee(host.page, "12.20");
-      await joinBill(guest.page, code, "Maya");
+      await joinBill(guest.page, code, "Maya", 2);
       await openTab(guest.page, "Tax & Tip");
 
       // Nobody has set it
@@ -276,7 +283,7 @@ test.describe("Totals and tip", () => {
     try {
       const code = await startBill(host.page);
       await addItem(host.page, "Pizza", "100.00");
-      await joinBill(guest.page, code, "Maya");
+      await joinBill(guest.page, code, "Maya", 2);
       await openTab(guest.page, "Tax & Tip");
       await openTab(host.page, "Tax & Tip");
 
@@ -375,7 +382,7 @@ test.describe("Totals and tip", () => {
         await addItem(host.page, `Dish ${i}`, "10.00");
       }
       await claim(host.page, "Dish 1", "Dana");
-      await joinBill(guest.page, code, "Maya");
+      await joinBill(guest.page, code, "Maya", 2);
       await openTab(host.page, "Tax & Tip");
       for (let i = 0; i < 4; i++) {
         await host.page.getByRole("button", { name: "+ Add fee" }).click();
@@ -510,7 +517,7 @@ test.describe("Totals and tip", () => {
       await addItem(host.page, "Nachos", "12.00");
       await addItem(host.page, "Soup", "7.00");
       await claim(host.page, "Nachos", "Dana");
-      await joinBill(guest.page, code, "Maya");
+      await joinBill(guest.page, code, "Maya", 3);
       await claim(guest.page, "Nachos", "Maya");
       await claim(guest.page, "Soup", "Maya");
       await openTab(guest.page, "Totals");
@@ -553,6 +560,7 @@ test.describe("Totals and tip", () => {
       await expect(share).toContainText("Nachossplit with Dana$6.00Soup$7.00");
 
       // The open person is removed: the row just goes away
+      await openPeople(host.page);
       await host.page
         .getByRole("button", { name: "Remove Jules from bill" })
         .click();

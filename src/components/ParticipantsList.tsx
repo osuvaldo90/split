@@ -1,17 +1,26 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useMutation } from "../lib/convex";
 import { getErrorMessage } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 
+/**
+ * What would be lost if this list went away now: a remove or take-a-spot
+ * confirmation, or else the add form.
+ */
+export type ParticipantsHold = "confirming" | "adding" | null;
+
 interface ParticipantsListProps {
   sessionId: Id<"sessions">;
+  // In the order to show them
   participants: Doc<"participants">[];
+  showHeading: boolean;
   currentParticipantId: Id<"participants"> | null;
   isHost: boolean;
   // Host's "Claim for" mode: the placeholder selected, if any
   claimingForId: Id<"participants"> | null;
   onClaimingForChange: (participantId: Id<"participants"> | null) => void;
+  onHoldChange: (hold: ParticipantsHold) => void;
 }
 
 // "Who's Here": everyone on the bill. The host can also add people by name
@@ -22,10 +31,12 @@ interface ParticipantsListProps {
 export default function ParticipantsList({
   sessionId,
   participants,
+  showHeading,
   currentParticipantId,
   isHost,
   claimingForId,
   onClaimingForChange,
+  onHoldChange,
 }: ParticipantsListProps) {
   const [isAdding, setIsAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -46,7 +57,6 @@ export default function ParticipantsList({
   const removeParticipant = useMutation(api.participants.remove);
   const takeOverPlaceholder = useMutation(api.participants.takeOverPlaceholder);
 
-  const sorted = [...participants].sort((a, b) => a.joinedAt - b.joinedAt);
   // Hide the confirmation if that person is already gone
   const pendingRemoval =
     participants.find((p) => p._id === pendingRemovalId) ?? null;
@@ -60,6 +70,23 @@ export default function ParticipantsList({
     participants.find(
       (p) => p._id === pendingTakeoverId && p.addedByHost === true,
     ) ?? null;
+
+  // Based on what is showing or running, not on the pending IDs, which can
+  // outlive the person they point to
+  const confirming =
+    (isHost && (pendingRemoval !== null || isRemoving)) ||
+    (joinedGuest !== null &&
+      (pendingTakeover !== null || isTakingOver || takeoverError !== null));
+  const hold: ParticipantsHold = confirming
+    ? "confirming"
+    : isHost && isAdding
+      ? "adding"
+      : null;
+  // Before the browser paints, so the parent never acts on an outdated hold
+  useLayoutEffect(() => {
+    onHoldChange(hold);
+    return () => onHoldChange(null);
+  }, [hold, onHoldChange]);
 
   async function handleAdd() {
     if (!currentParticipantId || !newName.trim() || isSubmitting) return;
@@ -127,11 +154,13 @@ export default function ParticipantsList({
 
   return (
     <div className="mb-3">
-      <h2 className="text-lg font-semibold mb-2">
-        Who's Here ({participants.length})
-      </h2>
+      {showHeading && (
+        <h2 className="text-lg font-semibold mb-2">
+          Who's Here ({participants.length})
+        </h2>
+      )}
       <div className="flex flex-wrap gap-1.5" data-testid="participants">
-        {sorted.map((participant) => {
+        {participants.map((participant) => {
           const isPlaceholder = participant.addedByHost === true;
           const canClaimFor = isHost && isPlaceholder;
           const isSelected = canClaimFor && participant._id === claimingForId;
@@ -244,6 +273,7 @@ export default function ParticipantsList({
         {isHost && !isAdding && (
           <button
             onClick={() => setIsAdding(true)}
+            data-focus-target="add-person"
             className="px-2 py-0.5 border border-dashed border-gray-300 rounded-full text-sm text-gray-600 hover:border-gray-400 hover:text-gray-700 transition-colors"
           >
             + Add person
