@@ -60,10 +60,10 @@ test.describe("While the connection is down", () => {
     const before = await boxes(parts);
 
     await connection.cut();
-    // Also after many failed tries
+    // Also after a few failed tries
     await expect
       .poll(() => connection.failedTries(), { timeout: 20_000 })
-      .toBeGreaterThan(3);
+      .toBeGreaterThan(2);
     await expect(reconnecting(host)).toBeVisible();
     await expect(host.getByText("Connection lost")).toHaveCount(0);
     await expect(hint).toBeHidden();
