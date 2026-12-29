@@ -71,7 +71,7 @@ test.describe("Long participant names", () => {
         hostPage.locator(".fixed").getByText("joined", { exact: true }),
       ).toBeVisible();
 
-      // Who's Here: long name truncated, normal long name and "(host)" whole
+      // People: long name truncated, normal long name and "(host)" whole
       await openPeople(hostPage);
       const whosHere = hostPage.getByRole("group", { name: "People" });
       const longChipName = whosHere.getByTitle(LONG_NAME);

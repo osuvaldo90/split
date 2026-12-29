@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router";
 import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { useFocusFallback } from "../lib/useFocusFallback";
+import { splitScanError, type ReceiptScanState } from "../lib/useReceiptScan";
 import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture, { type PhotoSource } from "../components/ReceiptCapture";
+import ScanCard from "../components/ScanCard";
 import ClaimableItem from "../components/ClaimableItem";
 import ReceiptImageViewer from "../components/ReceiptImageViewer";
 import ParticipantsList, {
@@ -59,13 +61,15 @@ export default function Items() {
     [participants],
   );
 
-  // Without items, the people and receipt parts are laid out in full. With
-  // items, they fold into one row and each opens under it. Until it's known
-  // which of the two it is, and for whom, neither shows.
+  // With items, people and receipt fold into one row and each opens under it.
+  // Without items, the host scans the receipt in a card where the items will
+  // go, and only people are in the row. Until it's known which of the two it
+  // is, and for whom, neither shows.
   const topReady = Boolean(items && people.length > 0 && currentParticipantId);
   const hasItems = topReady && items.length > 0;
+  const isEmpty = topReady && items.length === 0;
 
-  // The people part with items. "folded" still waits for a confirmation to
+  // The people part. "folded" still waits for a confirmation to
   // finish, and "folded-after-adding" for the host to be done adding too.
   const [peopleFold, setPeopleFold] = useState<
     "open" | "folded" | "folded-after-adding"
@@ -73,17 +77,20 @@ export default function Items() {
   const [peopleHold, setPeopleHold] = useState<ParticipantsHold>(null);
   const isConfirming = peopleHold === "confirming";
   const peopleVisible =
-    !hasItems ||
     peopleFold === "open" ||
     isConfirming ||
     (peopleFold === "folded-after-adding" && peopleHold === "adding");
 
-  // The host's receipt part with items. A scan keeps it open until it works or
-  // its message is dismissed.
+  // The host's receipt part, only with items. A scan keeps it open until it
+  // works or its message is dismissed. One that is filling an empty bill has
+  // worked already, so the part doesn't open for it.
   const scan = receiptScan.state;
   const [receiptOpen, setReceiptOpen] = useState(false);
-  const isScanHeld = isHost && scan.step !== "idle";
-  const receiptVisible = !hasItems || (isHost && (receiptOpen || isScanHeld));
+  const isScanHeld =
+    isHost &&
+    scan.step !== "idle" &&
+    !(scan.step === "processing" && scan.savingFirstItems);
+  const receiptVisible = hasItems && isHost && (receiptOpen || isScanHeld);
 
   // The first items fold everything, also after the bill was emptied
   const [hadItems, setHadItems] = useState(false);
@@ -95,6 +102,13 @@ export default function Items() {
     }
   }
 
+  // For showCapture, which can run long after the photo was picked
+  const hasItemsRef = useRef(hasItems);
+  useLayoutEffect(() => {
+    hasItemsRef.current = hasItems;
+  }, [hasItems]);
+
+  const canPick = scan.step === "idle" || scan.step === "error";
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -121,7 +135,9 @@ export default function Items() {
 
   // After a scan that didn't work: the capture buttons, ready for another try.
   // Not a tap on the receipt button, so a name being typed isn't dropped.
+  // Without items, the card brings its own buttons back.
   function showCapture() {
+    if (!hasItemsRef.current) return;
     setReceiptOpen(true);
     setPeopleFold((fold) => (fold === "open" ? "folded-after-adding" : fold));
   }
@@ -179,12 +195,18 @@ export default function Items() {
   return (
     <div ref={rootRef} className="p-4 space-y-4">
       <div>
-        {hasItems && (
+        {/* Always here, so that screen readers notice when the text changes */}
+        <p role="status" className="sr-only">
+          {isHost && scanAnnouncement(scan)}
+        </p>
+
+        {topReady && (
           <FoldedTop
             people={people}
             isHost={isHost}
+            hasItems={hasItems}
             hasPhoto={Boolean(session.receiptImageId)}
-            scanStep={isHost ? scan.step : "idle"}
+            scanStep={isScanHeld ? scan.step : "idle"}
             peopleOpen={peopleVisible}
             peopleHeld={isConfirming}
             onPeopleTap={handlePeopleTap}
@@ -206,7 +228,7 @@ export default function Items() {
               capture="environment"
               onChange={handleFileChange}
               className="hidden"
-              disabled={scan.step !== "idle"}
+              disabled={!canPick}
             />
             {/* No capture attribute: opens the file picker or gallery */}
             <input
@@ -215,25 +237,24 @@ export default function Items() {
               accept="image/*"
               onChange={handleFileChange}
               className="hidden"
-              disabled={scan.step !== "idle"}
+              disabled={!canPick}
             />
           </>
         )}
 
-        {/* Who's Here section. Each part keeps its place in the tree whether
-            it's folded into the row or not, so changing layout keeps its
-            input and focus. */}
+        {/* People. Keeps its place in the tree when items arrive or go, so a
+            name being typed keeps its text and focus. */}
         <div
           id={PEOPLE_PART_ID}
           data-focus-region="people"
+          role="group"
+          aria-label="People"
           hidden={!topReady || !peopleVisible}
-          {...(hasItems && { role: "group", "aria-label": "People" })}
         >
           {topReady && peopleVisible && (
             <ParticipantsList
               sessionId={session._id}
               participants={people}
-              showHeading={!hasItems}
               currentParticipantId={currentParticipantId}
               isHost={isHost}
               claimingForId={claimingFor?._id ?? null}
@@ -243,28 +264,24 @@ export default function Items() {
           )}
         </div>
 
-        {/* Receipt section */}
+        {/* Receipt, for the host of a bill with items */}
         <div
           id={RECEIPT_PART_ID}
           data-focus-region="receipt"
-          hidden={!topReady || !receiptVisible}
-          {...(hasItems && { role: "group", "aria-label": "Receipt" })}
+          role="group"
+          aria-label="Receipt"
+          hidden={!receiptVisible}
         >
-          {topReady && receiptVisible && (
+          {receiptVisible && (
             <div className="mb-3">
-              {!hasItems && (
-                <h2 className="text-lg font-semibold mb-2">Receipt</h2>
-              )}
-
               {/* Capture UI, also while uploading */}
               {(scan.step === "idle" || scan.step === "uploading") && (
                 <div>
                   {session.receiptImageId && (
                     <div className="mb-3">
                       <p className="text-sm text-gray-600">
-                        {isHost
-                          ? "Receipt uploaded. Upload a new one to replace existing items."
-                          : "Receipt uploaded."}
+                        Receipt uploaded. Upload a new one to replace existing
+                        items.
                       </p>
                       <button
                         onClick={() => setShowReceiptImage(true)}
@@ -275,20 +292,11 @@ export default function Items() {
                       </button>
                     </div>
                   )}
-                  {isHost ? (
-                    <ReceiptCapture
-                      itemCount={items.length}
-                      isUploading={scan.step === "uploading"}
-                      onPick={handlePick}
-                    />
-                  ) : (
-                    !session.receiptImageId && (
-                      <p className="text-sm text-gray-600">
-                        The host can scan the receipt. You can also add items
-                        below.
-                      </p>
-                    )
-                  )}
+                  <ReceiptCapture
+                    itemCount={items.length}
+                    isUploading={scan.step === "uploading"}
+                    onPick={handlePick}
+                  />
                 </div>
               )}
 
@@ -306,7 +314,6 @@ export default function Items() {
               {/* Scan limit reached: items can still be added by hand below */}
               {scan.step === "limit" && (
                 <div
-                  role="status"
                   data-testid="scan-limit-notice"
                   className="p-4 text-center bg-blue-50 border border-blue-100 rounded-lg"
                 >
@@ -408,6 +415,20 @@ export default function Items() {
               </div>
             </div>
           )}
+          {isEmpty && isHost && (
+            <ScanCard
+              scan={scan}
+              hasPhoto={Boolean(session.receiptImageId)}
+              onPick={handlePick}
+              onViewPhoto={() => setShowReceiptImage(true)}
+              onDismissLimit={handleDismiss}
+            />
+          )}
+          {isEmpty && !isHost && !session.receiptImageId && (
+            <p className="text-sm text-gray-600">
+              The host can scan the receipt. You can also add items below.
+            </p>
+          )}
           <div className="space-y-1">
             {items?.map((item) => (
               <ClaimableItem
@@ -480,4 +501,15 @@ export default function Items() {
       )}
     </div>
   );
+}
+
+// What a screen reader says about the scan
+function scanAnnouncement(scan: ReceiptScanState): string | null {
+  if (scan.step === "processing") return "Analyzing receipt...";
+  if (scan.step === "limit") return `${scan.title}. ${scan.hint}`;
+  if (scan.step === "error") {
+    const { title, hint } = splitScanError(scan.message);
+    return `${title}. ${hint}`;
+  }
+  return null;
 }

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useAction, useMutation } from "./convex";
 import { getErrorMessage, reportError } from "./errorReporting";
 import { api } from "../../convex/_generated/api";
@@ -9,7 +9,8 @@ import { Id } from "../../convex/_generated/dataModel";
 export type ReceiptScanState =
   | { step: "idle" }
   | { step: "uploading" }
-  | { step: "processing" }
+  // savingFirstItems: it worked, and is filling a bill that had no items
+  | { step: "processing"; savingFirstItems?: boolean }
   | { step: "error"; message: string }
   | { step: "limit"; title: string; hint: string };
 
@@ -57,6 +58,14 @@ const LIMIT_MESSAGES: Record<string, { title: string; hint: string }> = {
   },
 };
 
+/** What went wrong (before the first blank line), and what to do about it. */
+export function splitScanError(message: string) {
+  const [title, ...rest] = message.split("\n\n");
+  return rest.length > 0
+    ? { title, hint: rest.join("\n\n") }
+    : { title: "Something went wrong", hint: message };
+}
+
 const IDLE: ReceiptScanState = { step: "idle" };
 
 export interface ReceiptScan {
@@ -66,7 +75,7 @@ export interface ReceiptScan {
    * to false if the photo couldn't be uploaded (which shows no message).
    */
   start: (file: File) => Promise<boolean>;
-  /** Back to the capture buttons, after an error or a limit notice. */
+  /** Back to the photo buttons, after an error or a limit notice. */
   dismiss: () => void;
 }
 
@@ -77,10 +86,16 @@ export interface ReceiptScan {
 export function useReceiptScan(
   sessionId: Id<"sessions"> | undefined,
   participantId: Id<"participants"> | null,
+  itemCount: number | undefined,
 ): ReceiptScan {
   // By bill, so one bill's scan never shows on another
   const [states, setStates] = useState<Record<string, ReceiptScanState>>({});
   const running = useRef(new Set<string>());
+  // For a running scan, which needs the count at the time it's done reading
+  const latestItemCount = useRef(itemCount);
+  useLayoutEffect(() => {
+    latestItemCount.current = itemCount;
+  }, [itemCount]);
 
   const generateUploadUrl = useMutation(api.receipts.generateUploadUrl);
   const saveReceiptImage = useMutation(api.receipts.saveReceiptImage);
@@ -191,6 +206,11 @@ export function useReceiptScan(
 
       // Convert dollars to cents (negative lines become discounts)
       const normalized = normalizeReceipt(result);
+
+      setState({
+        step: "processing",
+        savingFirstItems: latestItemCount.current === 0,
+      });
 
       await addBulk({
         sessionId,

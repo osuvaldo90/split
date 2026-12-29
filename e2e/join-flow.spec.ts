@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expectPeople, openPeople } from "./items-top";
 
 test.describe("Join Flow", () => {
   // Helper to create a bill and extract the code
@@ -79,10 +80,13 @@ test.describe("Join Flow", () => {
       await guestPage.click('button:has-text("Join Bill")');
 
       // Verify joined - should see the Items tab content
-      await expect(guestPage.locator("text=Who's Here")).toBeVisible();
+      await expectPeople(guestPage, 2);
 
-      // Verify Alice appears in participants list (use first() for strict mode)
-      await expect(guestPage.locator("text=Alice").first()).toBeVisible();
+      // Verify Alice appears in participants list
+      await openPeople(guestPage);
+      await expect(
+        guestPage.getByTestId("participants").getByText("Alice"),
+      ).toBeVisible();
     } finally {
       await hostContext.close();
       await guestContext.close();

@@ -6,6 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import jsQR from "jsqr";
+import { expectPeople } from "./items-top";
 
 // Smallest phone the app supports
 const PHONE = { width: 320, height: 568 };
@@ -111,7 +112,7 @@ async function joinAsGuest(browser: Browser, code: string) {
   await page.goto(`/bill/${code}`);
   await page.fill("input#join-name", "Guest");
   await page.click('button:has-text("Join Bill")');
-  await expect(page.getByText("Who's Here")).toBeVisible();
+  await expectPeople(page, 2);
   return { context, page };
 }
 

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Browser, type Page } from "@playwright/test";
-import { peopleButton } from "./items-top";
+import { expectPeople } from "./items-top";
 
 // The scan of this fixture is mocked, see convex/e2eReceipt.ts
 const RECEIPT_FIXTURE = path.join(
@@ -34,12 +34,10 @@ test.describe("Restaurant name in Recent Bills", () => {
     return guest;
   }
 
-  // Shown who is on the bill: folded into the row once it has items
-  async function joinFromLink(guest: Page, { hasItems = false } = {}) {
+  async function joinFromLink(guest: Page) {
     await guest.fill("input#join-name", "Bob");
     await guest.click('button:has-text("Join Bill")');
-    if (hasItems) await expect(peopleButton(guest)).toContainText("2 people");
-    else await expect(guest.getByText("Who's Here")).toBeVisible();
+    await expectPeople(guest, 2);
   }
 
   function savedHistory(
@@ -104,7 +102,7 @@ test.describe("Restaurant name in Recent Bills", () => {
     // Only looking at the join screen saves nothing
     expect(await savedHistory(guest)).toEqual([]);
 
-    await joinFromLink(guest, { hasItems: true });
+    await joinFromLink(guest);
     await expectSavedName(guest, code);
     await expectNameAtHome(guest, code);
     await guest.context().close();
@@ -122,7 +120,7 @@ test.describe("Restaurant name in Recent Bills", () => {
     await expect(guest.getByText("Bill found!")).toBeVisible();
     await guest.fill("input#name", "Bob");
     await guest.click('button:has-text("Join Bill")');
-    await expect(peopleButton(guest)).toContainText("2 people");
+    await expectPeople(guest, 2);
 
     await expectSavedName(guest, code);
     await expectNameAtHome(guest, code);
@@ -180,7 +178,7 @@ test.describe("Restaurant name in Recent Bills", () => {
 
     // A bill without a name doesn't erase the saved one
     await guest.reload();
-    await expect(guest.getByText("Who's Here")).toBeVisible();
+    await expectPeople(guest, 2);
     await guest.getByRole("link", { name: "Back to home" }).click();
     const entry = guest.locator(`a[href="/bill/${code}/items"]`);
     await expect(entry).toContainText("Old Name");

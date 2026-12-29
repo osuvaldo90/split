@@ -10,6 +10,7 @@ interface FoldedTopProps {
   // In the order to show them
   people: Doc<"participants">[];
   isHost: boolean;
+  hasItems: boolean;
   hasPhoto: boolean;
   scanStep: ReceiptScanState["step"];
   peopleOpen: boolean;
@@ -21,11 +22,13 @@ interface FoldedTopProps {
   onReceiptTap: () => void;
 }
 
-// On a bill with items, the people and receipt parts fold into this row. For a
-// guest, Receipt opens the photo, so there is nothing to unfold.
+// The people and receipt parts fold into this row. For the host, Receipt is only
+// here with items: without them, the scan card does its job. For a guest, it
+// opens the photo, so there is nothing to unfold.
 export default function FoldedTop({
   people,
   isHost,
+  hasItems,
   hasPhoto,
   scanStep,
   peopleOpen,
@@ -71,7 +74,7 @@ export default function FoldedTop({
         />
         <Arrow open={peopleOpen} />
       </button>
-      {(isHost || hasPhoto) && (
+      {(isHost ? hasItems : hasPhoto) && (
         <button
           type="button"
           onClick={onReceiptTap}

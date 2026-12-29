@@ -83,8 +83,6 @@ export default function Session() {
   const currentParticipantId = currentParticipant?._id ?? null;
   const isHost = currentParticipant?.isHost ?? false;
 
-  const receiptScan = useReceiptScan(session?._id, currentParticipantId);
-
   // Keep the restaurant name in this person's bill history up to date. Waits
   // for the participant because joining is what adds the history entry, and
   // the name can already be loaded before that.
@@ -99,6 +97,12 @@ export default function Session() {
   const items = useQuery(
     api.items.listBySession,
     session ? { sessionId: session._id } : "skip",
+  );
+
+  const receiptScan = useReceiptScan(
+    session?._id,
+    currentParticipantId,
+    items?.length,
   );
 
   // Fetch participants for this session

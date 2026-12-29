@@ -102,7 +102,9 @@ test.describe("Receipt Flow", () => {
       "This bill has used its scans for today",
     );
     await expect(notice).toContainText("You can still add your items by hand");
-    await expect(page.locator(".text-red-600, .text-red-500")).toHaveCount(0);
+    await expect(
+      page.locator(".text-red-700, .text-red-600, .text-red-500"),
+    ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Try Again" })).toBeHidden();
 
     // Items can be typed in while the notice is up

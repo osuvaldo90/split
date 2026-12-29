@@ -164,7 +164,7 @@ See `.planning/phases/11-security-review/SECURITY-AUDIT.md` for the full securit
 | `convex/scanLimit.ts`              | Daily receipt scan limits              |
 | `convex/sessions.ts`               | Session CRUD and code generation       |
 | `src/components/Summary.tsx`       | Totals: your share, others, whole bill |
-| `src/components/Items.tsx`         | Items tab; its top folds with items    |
+| `src/components/Items.tsx`         | Items tab: people, scan card, items    |
 | `src/lib/useReceiptScan.ts`        | Receipt upload and scan                |
 | `src/components/ClaimableItem.tsx` | Item claiming UI                       |
 | `src/components/InlineItem.tsx`    | Inline item editing                    |

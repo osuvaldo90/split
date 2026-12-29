@@ -1,163 +1,34 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { expect, type Page } from "@playwright/test";
 import {
-  test as base,
-  expect,
-  type Browser,
-  type BrowserContextOptions,
-  type Page,
-} from "@playwright/test";
-import {
+  RECEIPT_FIXTURE,
+  UNSUPPORTED_PHOTO,
+  addItem,
+  addPerson,
+  chip,
+  chooseImage,
+  controlUploads,
+  deleteItem,
+  expectFolded,
+  expectGuestLine,
+  expectScanCard,
+  item,
+  join,
+  nameInput,
   openPeople,
   openReceipt,
+  part,
   peopleButton,
+  question,
   receiptButton,
+  rescan,
+  scan,
+  startBill,
+  test,
   topRow,
 } from "./items-top";
 
-// The scan of this fixture is mocked, see convex/e2eReceipt.ts
-const RECEIPT_FIXTURE = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "fixtures",
-  "receipt.png",
-);
-// Rejected before the scan would call the API
-const UNSUPPORTED_PHOTO = {
-  name: "receipt.bmp",
-  mimeType: "image/bmp",
-  buffer: Buffer.from("BM not a receipt"),
-};
-type Photo = string | typeof UNSUPPORTED_PHOTO;
-
-const PHONE = { width: 390, height: 844 };
-
-/** Opens pages of different people, closed again after the test. */
-const test = base.extend<{
-  open: (options?: BrowserContextOptions) => Promise<Page>;
-}>({
-  open: async ({ browser }: { browser: Browser }, use) => {
-    const contexts: Awaited<ReturnType<Browser["newContext"]>>[] = [];
-    await use(async (options) => {
-      const context = await browser.newContext({ viewport: PHONE, ...options });
-      contexts.push(context);
-      return context.newPage();
-    });
-    await Promise.all(contexts.map((context) => context.close()));
-  },
-});
-
-async function startBill(page: Page, name = "Dana") {
-  await page.goto("/");
-  await page.fill("input#name", name);
-  await page.click('button:has-text("Start Bill")');
-  await expectOpenLayout(page, 1);
-  return page.url().match(/\/bill\/([A-Z0-9]{6})/)![1];
-}
-
-async function join(page: Page, code: string, name: string) {
-  await page.goto(`/bill/${code}`);
-  await page.fill("input#join-name", name);
-  await page.click('button:has-text("Join Bill")');
-  await expect(
-    page.getByText("Who's Here").or(peopleButton(page)),
-  ).toBeVisible();
-}
-
-function item(page: Page, name: string) {
-  return page.locator(".rounded-lg").filter({ hasText: name });
-}
-
-async function addItem(page: Page, name: string) {
-  await page.click('button:has-text("+ Add Item")');
-  await page.fill('input[placeholder="Item name"]', name);
-  await page.fill('input[inputmode="decimal"]', "10.00");
-  await page.click('button:has-text("Save")');
-  await expect(item(page, name)).toBeVisible();
-}
-
-async function deleteItem(page: Page, name: string) {
-  await item(page, name).getByRole("button", { name: "Edit item" }).click();
-  await page.getByRole("button", { name: "Delete item" }).click();
-}
-
-const nameInput = (page: Page) => page.getByLabel("Person's name");
-
-async function addPerson(page: Page, name: string) {
-  await page.getByRole("button", { name: "+ Add person" }).click();
-  await nameInput(page).fill(name);
-  await nameInput(page).press("Enter");
-  await expect(chip(page, name)).toContainText("not joined yet");
-  await part(page, "people").getByRole("button", { name: "Done" }).click();
-}
-
-function chip(page: Page, name: string) {
-  return page.getByTestId("participant-chip").filter({ hasText: name });
-}
-
-function part(page: Page, name: "people" | "receipt") {
-  return page.locator(`#${name}-part`);
-}
-
-const chooseImage = (page: Page) =>
-  page.getByRole("button", { name: "Choose Image" });
-const question = (page: Page) => page.getByTestId("replace-question");
-
-/** Picks a photo on a bill without items. */
-async function scan(page: Page, photo: Photo) {
-  const fileChooser = page.waitForEvent("filechooser");
-  await chooseImage(page).click();
-  await (await fileChooser).setFiles(photo);
-}
-
-/** Picks a photo on a bill with items, answering the question with Replace. */
-async function rescan(page: Page, photo: Photo) {
-  await chooseImage(page).click();
-  const fileChooser = page.waitForEvent("filechooser");
-  await question(page).getByRole("button", { name: "Replace" }).click();
-  await (await fileChooser).setFiles(photo);
-}
-
-async function expectOpenLayout(page: Page, people: number) {
-  await expect(
-    page.getByRole("heading", { name: `Who's Here (${people})` }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Receipt", exact: true }),
-  ).toBeVisible();
-  await expect(topRow(page)).toHaveCount(0);
-}
-
-async function expectFolded(page: Page) {
-  await expect(topRow(page)).toBeVisible();
-  await expect(page.getByText("Who's Here")).toHaveCount(0);
-  await expect(peopleButton(page)).toHaveAttribute("aria-expanded", "false");
-  await expect(part(page, "people")).toBeHidden();
-  await expect(part(page, "receipt")).toBeHidden();
-}
-
-/** Holds photo uploads back until released, and counts them. */
-async function controlUploads(page: Page) {
-  let release = () => {};
-  let gate = Promise.resolve();
-  let count = 0;
-  await page.route("**/api/storage/upload**", async (route) => {
-    if (route.request().method() === "POST") {
-      count++;
-      await gate;
-    }
-    await route.continue();
-  });
-  return {
-    count: () => count,
-    hold() {
-      gate = new Promise((resolve) => (release = resolve));
-    },
-    release: () => release(),
-  };
-}
-
 test.describe("Folding the top of the Items tab", () => {
-  test("E2E-24: an empty bill stays open and the first typed item folds it", async ({
+  test("E2E-24: the first typed item brings the folded row", async ({
     open,
   }) => {
     const host = await open();
@@ -165,16 +36,13 @@ test.describe("Folding the top of the Items tab", () => {
     const code = await startBill(host);
     await expect(chooseImage(host)).toBeVisible();
     await join(guest, code, "Maya");
-    await expectOpenLayout(host, 2);
-    await expectOpenLayout(guest, 2);
-    await expect(
-      guest.getByText("The host can scan the receipt"),
-    ).toBeVisible();
+    await expectScanCard(host, 2);
+    await expectGuestLine(guest, 2);
 
     // Typing an item folds nothing until it's saved
     await guest.click('button:has-text("+ Add Item")');
     await guest.fill('input[placeholder="Item name"]', "Fries");
-    await expectOpenLayout(guest, 2);
+    await expectGuestLine(guest, 2);
     await guest.fill('input[inputmode="decimal"]', "8.00");
     await guest.click('button:has-text("Save")');
 
@@ -253,14 +121,18 @@ test.describe("Folding the top of the Items tab", () => {
       await expectFolded(page);
     }
 
-    // Opening the bill shows it folded right away: never the open layout, nor
-    // a guest's row for the host
+    // Opening the bill shows it folded right away: never the scan card,
+    // nor a guest's row for the host
     await host.addInitScript(() => {
       const seen: string[] = [];
       (window as unknown as { seen: string[] }).seen = seen;
       new MutationObserver(() => {
         const text = document.body?.textContent ?? "";
-        for (const wrong of ["Who's Here", "View photo", "+ Add person"]) {
+        for (const wrong of [
+          "Scan the receipt",
+          "View photo",
+          "+ Add person",
+        ]) {
           if (text.includes(wrong)) seen.push(wrong);
         }
       }).observe(document, { childList: true, subtree: true });
@@ -272,7 +144,7 @@ test.describe("Folding the top of the Items tab", () => {
     ).toEqual([]);
   });
 
-  test("E2E-26: deleting every item opens it again, and new items fold it again", async ({
+  test("E2E-26: deleting every item brings the card back, and new items fold it again", async ({
     open,
   }) => {
     const host = await open();
@@ -287,8 +159,10 @@ test.describe("Folding the top of the Items tab", () => {
     await chooseImage(host).click();
     await expect(question(host)).toBeVisible();
     await deleteItem(host, "Fries");
-    await expectOpenLayout(host, 2);
-    await expectOpenLayout(guest, 2);
+    await expectScanCard(host, 2);
+    await expectGuestLine(guest, 2);
+    // What's open stays open
+    await expect(peopleButton(guest)).toHaveAttribute("aria-expanded", "true");
     // The question went with the item, and there is nothing to ask about
     await expect(question(host)).toHaveCount(0);
 
@@ -307,6 +181,7 @@ test.describe("Folding the top of the Items tab", () => {
     const guest = await open();
     const code = await startBill(host);
     await join(guest, code, "Maya");
+    await openPeople(host);
     await host.getByRole("button", { name: "+ Add person" }).click();
     await host.keyboard.type("Jul");
 
@@ -354,9 +229,11 @@ test.describe("Folding the top of the Items tab", () => {
     const host = await open();
     const guest = await open();
     const code = await startBill(host);
+    await openPeople(host);
     await addPerson(host, "Jules");
     await join(guest, code, "Julie");
     await host.getByRole("button", { name: "Remove Julie from bill" }).click();
+    await openPeople(guest);
     await chip(guest, "Jules").getByRole("button").click();
 
     await addItem(guest, "Fries");
@@ -391,6 +268,7 @@ test.describe("Folding the top of the Items tab", () => {
     const host = await open();
     const guest = await open();
     const code = await startBill(host);
+    await openPeople(host);
     await addPerson(host, "Jules");
     await addItem(host, "Fries");
 
@@ -553,7 +431,9 @@ test.describe("Scanning again on a bill with items", () => {
     uploads.release();
 
     // Failed: still there next to People, and after another tab
-    const message = host.getByText("This image format isn't supported");
+    const message = part(host, "receipt").getByText(
+      "This image format isn't supported",
+    );
     await expect(message).toBeVisible();
     await expectHeld("Couldn't read it");
     await openPeople(host);

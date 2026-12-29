@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { expectPeople } from "./items-top";
 
 const githubLink = (page: Page) =>
   page.getByRole("link", { name: "View on GitHub" });
@@ -22,7 +23,7 @@ test.describe("GitHub link", () => {
     await expect(page).toHaveURL(/\/bill\/[A-Z0-9]{6}/);
 
     // Each screen's own content comes first, so a blank page can't pass
-    await expect(page.getByText("Who's Here")).toBeVisible();
+    await expectPeople(page, 1);
     await expect(githubLink(page)).toHaveCount(0);
 
     const guestContext = await browser.newContext();
