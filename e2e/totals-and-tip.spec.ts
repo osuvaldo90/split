@@ -524,7 +524,7 @@ test.describe("Totals and tip", () => {
 
       const dana = guest.page.getByRole("button", { name: "Dana host $6.00" });
       const jules = guest.page.getByRole("button", {
-        name: "Jules not joined yet $0.00",
+        name: "Jules not joined $0.00",
       });
       const rows = guest.page
         .getByRole("region", { name: "Everyone else" })

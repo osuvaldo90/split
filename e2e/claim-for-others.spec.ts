@@ -21,6 +21,7 @@ import {
   rescan,
   startBill,
   test,
+  notJoinedHeader,
 } from "./items-top";
 
 // The host claims items for others, and what those people see of it
@@ -121,7 +122,7 @@ test.describe("Claiming for others from the People box", () => {
     // With others, joined or not
     await addPerson(host, "Jules");
     await join(guest, code, "Maya");
-    await expect(peopleButton(host)).toHaveText(/3 people\s*1 not joined yet/);
+    await expect(peopleButton(host)).toHaveText(/3 people\s*1 not joined$/);
     await expect(part(host, "people")).toContainText(HINT);
     await expect(part(host, "people")).not.toContainText(HINT_ALONE);
     expect((await box(host.getByText(HINT))).y).toBeLessThan(
@@ -133,7 +134,7 @@ test.describe("Claiming for others from the People box", () => {
     const people = part(host, "people");
     const buttons = {
       jules: people.getByRole("button", {
-        name: "Claim items for Jules, not joined yet",
+        name: "Claim items for Jules, not joined",
         exact: true,
       }),
       maya: people.getByRole("button", {
@@ -189,7 +190,7 @@ test.describe("Claiming for others from the People box", () => {
     );
 
     // Nothing of this for the guest
-    await expect(peopleButton(guest)).toHaveText(/3 people\s*1 not joined yet/);
+    await expect(peopleButton(guest)).toHaveText(/3 people\s*1 not joined$/);
     await openPeople(guest);
     await expect(part(guest, "people")).not.toContainText(/tap .* claim/i);
     await expect(part(guest, "people").getByRole("button")).toHaveCount(1);
@@ -205,7 +206,10 @@ test.describe("Claiming for others from the People box", () => {
     const guest = await open(phone);
     const code = await startBill(host);
     await openPeople(host);
-    for (const name of ["Jules", "Bea", "Cleo", "Ravi", "Ines"]) {
+    for (const name of [
+      ...["Jules", "Bea", "Cleo", "Ravi", "Ines"],
+      ...["Beatrice", "Margaret"], // Enough for a second row, also for a guest
+    ]) {
       await addPerson(host, name);
     }
     await join(guest, code, "Maya");
@@ -215,7 +219,7 @@ test.describe("Claiming for others from the People box", () => {
     await expect(chip(host, "Theo")).toBeVisible();
 
     const chips = (page: Page) =>
-      page.getByTestId("participants").locator("> *");
+      page.getByTestId("participants").locator("> p ~ *");
     const rowGap = async (page: Page) => {
       const boxes = await Promise.all((await chips(page).all()).map(box));
       const first = boxes[0];
@@ -403,7 +407,7 @@ test.describe("Claiming for others from the People box", () => {
       part(host, "people").getByRole("button", { name: /^Remove / }),
     ).toHaveCount(2);
     await peopleButton(host).click();
-    await expect(peopleButton(host)).toHaveText(/3 people\s*1 not joined yet/);
+    await expect(peopleButton(host)).toHaveText(/3 people\s*1 not joined$/);
 
     await addItem(guest, "Fries");
     await expect(peopleButton(host)).toHaveText(/3 people\s*Claim for others/);
@@ -786,8 +790,7 @@ test.describe("What someone sees of claims made for them", () => {
         chip(host, name).getByRole("button", { name: /^Remove / }),
       ).toBeInViewport({ ratio: 1 });
     }
-    const notJoined = chip(host, longSpot).getByText("not joined yet");
-    await expect(notJoined).toBeInViewport({ ratio: 1 });
+    await expect(notJoinedHeader(host)).toBeInViewport({ ratio: 1 });
     await expectNoSidewaysScroll(host);
 
     await nameButton(host, longGuest).click();

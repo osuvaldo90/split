@@ -181,7 +181,7 @@ export default function Summary() {
                     </span>
                     {(person.isHost || person.notJoined) && (
                       <span className="shrink-0 text-xs text-gray-600">
-                        {person.isHost ? "host" : "not joined yet"}
+                        {person.isHost ? "host" : "not joined"}
                       </span>
                     )}
                     <span className="shrink-0 ml-auto font-semibold text-gray-900">

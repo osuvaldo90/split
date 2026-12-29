@@ -156,12 +156,42 @@ export const addNameButton = (page: Page) =>
 export async function addPerson(page: Page, name: string) {
   await nameInput(page).fill(name);
   await nameInput(page).press("Enter");
-  await expect(chip(page, name)).toContainText("not joined yet");
+  await expectNotJoined(page, name);
   await expect(nameInput(page)).toHaveValue("");
 }
 
 export function chip(page: Page, name: string) {
   return page.getByTestId("participant-chip").filter({ hasText: name });
+}
+
+/** The line above the names of those who haven't joined. */
+export function notJoinedHeader(page: Page) {
+  return page
+    .getByTestId("participants")
+    .getByText("Not joined", { exact: true });
+}
+
+/** Someone's name, if it is under the "Not joined" header. */
+function chipUnderHeader(page: Page, name: string) {
+  return page
+    .locator(
+      '[data-testid="participants"] > p ~ [data-testid="participant-chip"]',
+    )
+    .filter({ hasText: name });
+}
+
+/** Checks that someone is under the header, and announced as not joined. */
+export async function expectNotJoined(page: Page, name: string) {
+  await expect(notJoinedHeader(page)).toBeVisible();
+  await expect(chipUnderHeader(page, name)).toBeVisible();
+  await expect(chip(page, name)).toContainText("not joined");
+}
+
+/** Checks that someone is with the people who joined, above any header. */
+export async function expectJoined(page: Page, name: string) {
+  await expect(chip(page, name)).toBeVisible();
+  await expect(chip(page, name)).not.toContainText("not joined");
+  await expect(chipUnderHeader(page, name)).toHaveCount(0);
 }
 
 export function part(page: Page, name: "people" | "receipt") {

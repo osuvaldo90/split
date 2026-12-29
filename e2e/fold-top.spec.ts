@@ -200,7 +200,7 @@ test.describe("Folding the top of the Items tab", () => {
     // Still open after adding someone, and after more items
     await host.keyboard.press("Enter");
     await expect(chip(host, "Jules")).toBeVisible();
-    await expect(peopleButton(host)).toContainText("1 not joined yet");
+    await expect(peopleButton(host)).toContainText(/\b1 not joined$/);
     await addItem(guest, "Salad");
     await expect(
       host.getByRole("heading", { name: "Items (2)" }),
@@ -226,7 +226,7 @@ test.describe("Folding the top of the Items tab", () => {
     await expect(host.getByText("They can pick this name")).toHaveCount(0);
     await expect(peopleButton(host)).toHaveAttribute("aria-expanded", "true");
     await expect(chip(host, "Theo")).toBeVisible();
-    await expect(peopleButton(host)).toContainText("2 not joined yet");
+    await expect(peopleButton(host)).toContainText(/\b2 not joined$/);
 
     // One tap on the button folds it from an open, empty box
     await nameInput(host).click();
@@ -305,7 +305,7 @@ test.describe("Folding the top of the Items tab", () => {
 
     await join(guest, code, "Julie");
     await expectFolded(guest);
-    await expect(peopleButton(guest)).toHaveText(/3 people\s*1 not joined yet/);
+    await expect(peopleButton(guest)).toHaveText(/3 people\s*1 not joined$/);
     await openPeople(guest);
     await chip(guest, "Jules").getByRole("button").click();
     await guest.getByRole("button", { name: "That's me" }).click();
@@ -627,7 +627,7 @@ test.describe("The folded row's buttons", () => {
       await expectWholeInWideFont(host, "Claim for others");
       await expectWholeInWideFont(host, "View or rescan");
       await openPeople(host);
-      await expectWholeInWideFont(host, "1 not joined yet");
+      await expectWholeInWideFont(host, "1 not joined");
       await peopleButton(host).click();
       await expectFolded(host);
     }

@@ -23,6 +23,7 @@ import {
   scanCard,
   startBill,
   test,
+  expectNotJoined,
 } from "./items-top";
 
 // The host's name box under the names
@@ -173,7 +174,7 @@ test.describe("The host's name box", () => {
     };
     await host.keyboard.type("Jules");
     await add.tap();
-    await expect(chip(host, "Jules")).toContainText("not joined yet");
+    await expectNotJoined(host, "Jules");
     await expectReady();
     await host.keyboard.type("  Bea ");
     await host.keyboard.press("Enter");

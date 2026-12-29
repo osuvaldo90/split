@@ -46,7 +46,7 @@ export default function FoldedTop({
   const offersClaiming = isHost && hasItems && people.length > 1 && !peopleOpen;
   const peopleDetail =
     notJoined > 0
-      ? `${notJoined} not joined yet`
+      ? `${notJoined} not joined`
       : isHost && people.length === 1
         ? "Add people"
         : people.map((p) => p.name).join(", ");
