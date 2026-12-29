@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { useOutletContext } from "react-router";
 import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
+import { useAddPerson } from "../lib/useAddPerson";
 import { useFocusFallback } from "../lib/useFocusFallback";
 import { findClaimTarget } from "../lib/claimTarget";
 import { splitScanError, type ReceiptScanState } from "../lib/useReceiptScan";
@@ -99,12 +100,15 @@ export default function Items() {
   const hasItems = topReady && items.length > 0;
   const isEmpty = topReady && items.length === 0;
 
-  // The people part. "folded" still waits for a confirmation to
-  // finish, and "folded-after-adding" for the host to be done adding too.
+  // The people part. "folded" still waits for a confirmation to finish, and
+  // "folded-after-adding" also for the name box to be empty and without focus.
   const [peopleFold, setPeopleFold] = useState<
     "open" | "folded" | "folded-after-adding"
   >("folded");
   const [peopleHold, setPeopleHold] = useState<ParticipantsHold>(null);
+  // A name in the box while People is folded doesn't open it: only the list
+  // itself holds People open
+  const addPerson = useAddPerson(session._id, currentParticipantId);
   const isConfirming = peopleHold === "confirming";
   const peopleVisible =
     peopleFold === "open" ||
@@ -164,8 +168,8 @@ export default function Items() {
   }
 
   // After a scan that didn't work: the capture buttons, ready for another try.
-  // Not a tap on the receipt button, so a name being typed isn't dropped.
-  // Without items, the card brings its own buttons back.
+  // Not a tap on the receipt button, so People stays while a name is being
+  // typed. Without items, the card brings its own buttons back.
   function showCapture() {
     if (!hasItemsRef.current) return;
     setReceiptOpen(true);
@@ -299,7 +303,6 @@ export default function Items() {
         >
           {topReady && peopleVisible && (
             <ParticipantsList
-              sessionId={session._id}
               participants={people}
               currentParticipantId={currentParticipantId}
               isHost={isHost}
@@ -307,6 +310,7 @@ export default function Items() {
               claimingForId={claimingFor?._id ?? null}
               onClaimingForChange={handleClaimingForChange}
               onHoldChange={setPeopleHold}
+              addPerson={addPerson}
             />
           )}
         </div>

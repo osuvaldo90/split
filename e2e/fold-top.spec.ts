@@ -86,9 +86,7 @@ test.describe("Folding the top of the Items tab", () => {
     // Host: one at a time, and each button closes its own part
     await openPeople(host);
     await expect(host.getByRole("group", { name: "People" })).toBeVisible();
-    await expect(
-      host.getByRole("button", { name: "+ Add person" }),
-    ).toBeVisible();
+    await expect(nameInput(host)).toBeVisible();
     await openReceipt(host);
     await expect(host.getByRole("group", { name: "Receipt" })).toBeVisible();
     await expect(chooseImage(host)).toBeVisible();
@@ -127,19 +125,17 @@ test.describe("Folding the top of the Items tab", () => {
     }
 
     // Opening the bill shows it folded right away: never the scan card,
-    // nor a guest's row for the host
+    // nor a guest's row for the host, nor the open people part
     await host.addInitScript(() => {
       const seen: string[] = [];
       (window as unknown as { seen: string[] }).seen = seen;
       new MutationObserver(() => {
         const text = document.body?.textContent ?? "";
-        for (const wrong of [
-          "Scan the receipt",
-          "View photo",
-          "+ Add person",
-        ]) {
+        for (const wrong of ["Scan the receipt", "View photo"]) {
           if (text.includes(wrong)) seen.push(wrong);
         }
+        const nameBox = '[aria-label="Person\'s name"]';
+        if (document.querySelector(nameBox)) seen.push(nameBox);
       }).observe(document, { childList: true, subtree: true });
     });
     await host.reload();
@@ -187,7 +183,7 @@ test.describe("Folding the top of the Items tab", () => {
     const code = await startBill(host);
     await join(guest, code, "Maya");
     await openPeople(host);
-    await host.getByRole("button", { name: "+ Add person" }).click();
+    await nameInput(host).click();
     await host.keyboard.type("Jul");
 
     await addItem(guest, "Fries");
@@ -211,19 +207,27 @@ test.describe("Folding the top of the Items tab", () => {
     await host.keyboard.press("Enter");
     await expect(host.getByText("already taken")).toBeVisible();
 
-    await host.getByRole("button", { name: "Done" }).press("Enter");
+    // Once the box is empty and left, it folds
+    await expect(nameInput(host)).toHaveValue("maya");
+    await host.keyboard.press("Escape");
+    await expect(nameInput(host)).toHaveValue("");
+    await expect(nameInput(host)).toBeFocused();
+    await expect(peopleButton(host)).toHaveAttribute("aria-expanded", "true");
+    await host.keyboard.press("Tab");
     await expectFolded(host);
     await expect(peopleButton(host)).toBeFocused();
 
-    // Opened later, Done only closes the form
+    // Opened later, it stays open after adding, also when the box is left
     await openPeople(host);
     await addPerson(host, "Theo");
+    await nameInput(host).blur();
+    await expect(host.getByText("They can pick this name")).toHaveCount(0);
     await expect(peopleButton(host)).toHaveAttribute("aria-expanded", "true");
     await expect(chip(host, "Theo")).toBeVisible();
     await expect(peopleButton(host)).toContainText("2 not joined yet");
 
-    // With only the form open, the button closes it like Done
-    await host.getByRole("button", { name: "+ Add person" }).click();
+    // One tap on the button folds it from an open, empty box
+    await nameInput(host).click();
     await peopleButton(host).click();
     await expectFolded(host);
   });

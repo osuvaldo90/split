@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
   addItem,
+  addNameButton,
   addPerson,
   chip,
   controlUpdates,
@@ -10,6 +11,7 @@ import {
   expectWholeInWideFont,
   item,
   join,
+  nameInput,
   openPeople,
   openReceipt,
   part,
@@ -137,7 +139,6 @@ test.describe("Claiming for others from the People box", () => {
         exact: true,
       }),
       remove: people.getByRole("button", { name: "Remove Maya from bill" }),
-      add: people.getByRole("button", { name: "+ Add person" }),
     };
     await expect(buttons.jules).toHaveAttribute("aria-pressed", "false");
     await expect(buttons.maya).toHaveAttribute("aria-pressed", "false");
@@ -229,18 +230,14 @@ test.describe("Claiming for others from the People box", () => {
         expect(Math.abs(height - guestHeight)).toBeLessThanOrEqual(2);
         expect(height).toBeLessThanOrEqual(28);
       }
-      const add = host.getByRole("button", { name: "+ Add person" });
-      expect((await box(add)).height).toBeLessThanOrEqual(28);
-      expect(
-        Math.abs(
-          (await box(add)).height - (await box(chip(guest, "Jules"))).height,
-        ),
-      ).toBeLessThanOrEqual(2);
+      for (const part of [nameInput(host), addNameButton(host)]) {
+        expect((await box(part)).height).toBeGreaterThanOrEqual(44);
+      }
       expect(await rowGap(host)).toBeCloseTo(await rowGap(guest), 0);
 
       // No two things to tap overlap
       const buttons = await part(host, "people").getByRole("button").all();
-      const areas = await Promise.all(buttons.map(box));
+      const areas = await Promise.all([...buttons, nameInput(host)].map(box));
       areas.forEach((a, i) =>
         areas.slice(i + 1).forEach((b) => {
           const overlaps =
@@ -780,11 +777,7 @@ test.describe("What someone sees of claims made for them", () => {
     await expect(toast(guest)).toHaveCount(0, { timeout: 10_000 });
 
     await openPeople(host);
-    await host.getByRole("button", { name: "+ Add person" }).click();
-    await host.getByLabel("Person's name").fill(longSpot);
-    await host.keyboard.press("Enter");
-    await expect(chip(host, longSpot)).toBeVisible();
-    await part(host, "people").getByRole("button", { name: "Done" }).click();
+    await addPerson(host, longSpot);
     for (const name of [longGuest, longSpot]) {
       expect(await isWhole(chip(host, name).getByTitle(name))).toBe(false);
       await expect(

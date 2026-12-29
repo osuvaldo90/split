@@ -508,13 +508,12 @@ test.describe("Totals and tip", () => {
     try {
       const code = await startBill(host.page);
       await openPeople(host.page);
-      await host.page.click('button:has-text("+ Add person")');
       await host.page.fill('input[aria-label="Person\'s name"]', "Jules");
       await host.page.getByRole("button", { name: "Add", exact: true }).click();
       await expect(
         host.page.getByTestId("participant-chip").filter({ hasText: "Jules" }),
       ).toBeVisible();
-      await host.page.click('button:has-text("Done")');
+      await expect(host.page.getByLabel("Person's name")).toHaveValue("");
       await addItem(host.page, "Nachos", "12.00");
       await addItem(host.page, "Soup", "7.00");
       await claim(host.page, "Nachos", "Dana");

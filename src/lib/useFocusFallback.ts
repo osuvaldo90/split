@@ -3,9 +3,10 @@ import { useEffect, type RefObject } from "react";
 // Where focus goes when the focused element can't keep it, by the
 // data-focus-region it was in: the first of these data-focus-target elements
 // that is there and can take it. The scan card comes last: it only holds focus
-// while its buttons are off.
+// while its buttons are off. For people it is never the name box, which would
+// bring up a phone's keyboard.
 const TARGETS: Record<string, string[]> = {
-  people: ["add-person", "people"],
+  people: ["people"],
   receipt: ["take-photo", "receipt", "scan-card"],
   scan: ["take-photo", "receipt", "scan-card"],
   viewer: ["view-receipt", "receipt", "scan-card"],

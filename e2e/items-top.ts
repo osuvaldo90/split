@@ -142,13 +142,16 @@ export async function deleteItem(page: Page, name: string) {
 }
 
 export const nameInput = (page: Page) => page.getByLabel("Person's name");
+/** The button that adds the typed name, also while it does so. */
+export const addNameButton = (page: Page) =>
+  part(page, "people").getByRole("button", { name: /^(Add|Adding\.\.\.)$/ });
 
+/** Adds someone from the open people part. The box keeps the focus. */
 export async function addPerson(page: Page, name: string) {
-  await page.getByRole("button", { name: "+ Add person" }).click();
   await nameInput(page).fill(name);
   await nameInput(page).press("Enter");
   await expect(chip(page, name)).toContainText("not joined yet");
-  await part(page, "people").getByRole("button", { name: "Done" }).click();
+  await expect(nameInput(page)).toHaveValue("");
 }
 
 export function chip(page: Page, name: string) {
@@ -298,5 +301,36 @@ export async function controlUpdates(page: Page) {
       held.splice(0).forEach((send) => send());
     },
     heldCount: () => held.length,
+  };
+}
+
+/**
+ * Holds the replies to mutations back until released, with everything the
+ * backend says after them: the page counts on the order.
+ */
+export async function controlMutations(page: Page) {
+  let holding = false;
+  let replies = 0;
+  const held: (() => void)[] = [];
+  await page.routeWebSocket(/\/sync$/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      const isReply = JSON.parse(String(message)).type === "MutationResponse";
+      if (holding && isReply) replies++;
+      if (replies > 0) held.push(() => ws.send(message));
+      else ws.send(message);
+    });
+  });
+  return {
+    hold() {
+      holding = true;
+    },
+    release() {
+      holding = false;
+      replies = 0;
+      held.splice(0).forEach((send) => send());
+    },
+    /** How many replies are held back. */
+    heldCount: () => replies,
   };
 }
