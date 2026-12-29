@@ -45,6 +45,11 @@ function TaxTipForm({ context }: { context: LoadedContext }) {
   const newFeeIdRef = useRef<string | null>(null);
   const newFeeLabelInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Which add button is waiting for the server, which can take long with a bad
+  // connection. The ref also stops a second tap before the next render.
+  const [addingKind, setAddingKind] = useState<"fee" | "discount" | null>(null);
+  const addingRef = useRef(false);
+
   const tip = useTipEditor(session, currentParticipantId);
   const tipInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -169,15 +174,22 @@ function TaxTipForm({ context }: { context: LoadedContext }) {
   }
 
   async function handleAddFee(kind: "fee" | "discount") {
-    if (!currentParticipantId) return;
-    const newFeeId = await addFee({
-      sessionId: session._id,
-      participantId: currentParticipantId,
-      label: kind === "discount" ? "Discount" : "New fee",
-      amount: 0,
-      kind,
-    });
-    newFeeIdRef.current = newFeeId;
+    if (!currentParticipantId || addingRef.current) return;
+    addingRef.current = true;
+    setAddingKind(kind);
+    try {
+      const newFeeId = await addFee({
+        sessionId: session._id,
+        participantId: currentParticipantId,
+        label: kind === "discount" ? "Discount" : "New fee",
+        amount: 0,
+        kind,
+      });
+      newFeeIdRef.current = newFeeId;
+    } finally {
+      addingRef.current = false;
+      setAddingKind(null);
+    }
   }
 
   async function handleRemoveFee(feeId: Id<"fees">) {
@@ -298,9 +310,10 @@ function TaxTipForm({ context }: { context: LoadedContext }) {
               {isHost && (
                 <button
                   onClick={() => handleAddFee(kind)}
-                  className="w-full min-h-[44px] py-2 px-2 border-2 border-dashed border-gray-300 text-gray-600 rounded-md hover:border-gray-400 hover:text-gray-700 transition-colors text-sm"
+                  disabled={addingKind !== null}
+                  className="w-full min-h-[44px] py-2 px-2 border-2 border-dashed border-gray-300 text-gray-600 rounded-md hover:border-gray-400 hover:text-gray-700 transition-colors text-sm disabled:opacity-50"
                 >
-                  + Add {kind}
+                  {addingKind === kind ? "Adding..." : `+ Add ${kind}`}
                 </button>
               )}
 
