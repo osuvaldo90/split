@@ -8,6 +8,7 @@ import JoinGate from "../components/JoinGate";
 import JoinToast from "../components/JoinToast";
 import QrCodeButton from "../components/QrCodeButton";
 import TabNavigation from "../components/TabNavigation";
+import { useReceiptScan, type ReceiptScan } from "../lib/useReceiptScan";
 import { getStoredParticipant, clearParticipant } from "../lib/sessionStorage";
 import {
   removeBillFromHistory,
@@ -24,6 +25,7 @@ export interface Context {
   groupSubtotal: number;
   claims: Doc<"claims">[];
   currentParticipantId: Id<"participants">;
+  receiptScan: ReceiptScan;
 }
 
 export default function Session() {
@@ -80,6 +82,8 @@ export default function Session() {
   // Derive current participant info (null if not joined)
   const currentParticipantId = currentParticipant?._id ?? null;
   const isHost = currentParticipant?.isHost ?? false;
+
+  const receiptScan = useReceiptScan(session?._id, currentParticipantId);
 
   // Keep the restaurant name in this person's bill history up to date. Waits
   // for the participant because joining is what adds the history entry, and
@@ -340,6 +344,7 @@ export default function Session() {
           Layout's <main> already adds the safe-area inset. */}
       <div className="pb-16">
         <Outlet
+          key={session._id}
           context={{
             participants,
             items,
@@ -349,6 +354,7 @@ export default function Session() {
             isHost,
             groupSubtotal,
             fees: displayFees,
+            receiptScan,
           }}
         />
       </div>

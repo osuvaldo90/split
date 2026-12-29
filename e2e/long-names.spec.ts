@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Locator } from "@playwright/test";
+import { openPeople } from "./items-top";
 
 // Names can be up to 100 characters with no spaces. Chips must truncate them
 // instead of pushing the page wider than a phone screen.
@@ -71,9 +72,8 @@ test.describe("Long participant names", () => {
       ).toBeVisible();
 
       // Who's Here: long name truncated, normal long name and "(host)" whole
-      const whosHere = hostPage
-        .locator('h2:has-text("Who\'s Here")')
-        .locator("..");
+      await openPeople(hostPage);
+      const whosHere = hostPage.getByRole("group", { name: "People" });
       const longChipName = whosHere.getByTitle(LONG_NAME);
       await expect(longChipName).toBeVisible();
       expect(await isTruncated(longChipName)).toBe(true);
@@ -188,6 +188,7 @@ test.describe("Long participant names", () => {
 
       // Host adds a second long name, who hasn't joined yet
       const placeholderName = "W".repeat(100);
+      await openPeople(hostPage);
       await hostPage.click('button:has-text("+ Add person")');
       await hostPage.fill(
         'input[aria-label="Person\'s name"]',

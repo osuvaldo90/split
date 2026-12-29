@@ -1,68 +1,20 @@
-import { useState } from "react";
-import { ConvexError } from "convex/values";
+import { useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router";
-import { useAction, useMutation } from "../lib/convex";
-import { getErrorMessage, reportError } from "../lib/errorReporting";
+import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
-import { normalizeReceipt } from "../../convex/receiptNormalizer";
+import { useFocusFallback } from "../lib/useFocusFallback";
 import { Id } from "../../convex/_generated/dataModel";
-import ReceiptCapture from "../components/ReceiptCapture";
+import ReceiptCapture, { type PhotoSource } from "../components/ReceiptCapture";
 import ClaimableItem from "../components/ClaimableItem";
 import ReceiptImageViewer from "../components/ReceiptImageViewer";
-import ParticipantsList from "../components/ParticipantsList";
+import ParticipantsList, {
+  type ParticipantsHold,
+} from "../components/ParticipantsList";
+import FoldedTop, {
+  PEOPLE_PART_ID,
+  RECEIPT_PART_ID,
+} from "../components/FoldedTop";
 import { Context } from "../pages/Session";
-
-// Receipt processing state machine
-type ReceiptState =
-  | { step: "idle" }
-  | { step: "uploading" }
-  | { step: "processing"; storageId: Id<"_storage"> }
-  | { step: "error"; message: string }
-  | { step: "limit"; title: string; hint: string };
-
-// Confidence threshold for handwritten tip pre-fill (higher than receipt validation)
-const HANDWRITTEN_TIP_CONFIDENCE_THRESHOLD = 0.8;
-
-// Map rejection reasons to user-friendly error messages
-const REJECTION_MESSAGES: Record<string, { title: string; hint: string }> = {
-  landscape_photo: {
-    title: "This doesn't look like a receipt",
-    hint: "Try taking a photo of your receipt instead",
-  },
-  document: {
-    title: "This looks like a document, not a receipt",
-    hint: "Make sure you're photographing a store receipt",
-  },
-  blurry: {
-    title: "The image is too blurry",
-    hint: "Try taking another photo with better lighting",
-  },
-  other: {
-    title: "We couldn't recognize this as a receipt",
-    hint: "Try taking a clearer photo of your receipt",
-  },
-  unsupported_format: {
-    title: "This image format isn't supported",
-    hint: "Use a JPEG, PNG, GIF or WebP photo, or take the photo with the camera button",
-  },
-  too_large: {
-    title: "This photo is too large (over 5 MB)",
-    hint: "Try a lower-resolution photo or a screenshot of the receipt",
-  },
-};
-
-// Scanning has a daily limit. Reaching it is expected, so it gets a calm notice
-// instead of an error.
-const LIMIT_MESSAGES: Record<string, { title: string; hint: string }> = {
-  daily_limit: {
-    title: "Scanning is done for today",
-    hint: "You can still add your items by hand below.",
-  },
-  bill_limit: {
-    title: "This bill has used its scans for today",
-    hint: "You can still add your items by hand below.",
-  },
-};
 
 export default function Items() {
   const context: Context = useOutletContext();
@@ -74,7 +26,11 @@ export default function Items() {
     currentParticipantId,
     isHost,
     groupSubtotal,
+    receiptScan,
   } = context;
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  useFocusFallback(rootRef);
 
   // Draft item state - local only until saved
   const [draftItem, setDraftItem] = useState<{
@@ -82,10 +38,6 @@ export default function Items() {
     price: number;
     quantity: number;
   } | null>(null);
-
-  const [receiptState, setReceiptState] = useState<ReceiptState>({
-    step: "idle",
-  });
 
   const [showReceiptImage, setShowReceiptImage] = useState(false);
 
@@ -101,118 +53,102 @@ export default function Items() {
       ) ?? null)
     : null;
 
-  // Parse receipt action and mutations for saving items directly
-  const parseReceipt = useAction(api.actions.parseReceipt.parseReceipt);
-  const addBulk = useMutation(api.items.addBulk);
-  const addBulkFees = useMutation(api.fees.addBulk);
-  const updateTip = useMutation(api.sessions.updateTip);
-  const addItem = useMutation(api.items.add);
-  const updateMerchant = useMutation(api.sessions.updateMerchant);
+  // Everyone, in the order they are shown
+  const people = useMemo(
+    () => [...(participants ?? [])].sort((a, b) => a.joinedAt - b.joinedAt),
+    [participants],
+  );
 
-  // Handle receipt upload - triggers OCR processing and saves items directly
-  async function handleReceiptUpload(storageId: Id<"_storage">) {
-    if (!session) return;
-    setReceiptState({ step: "processing", storageId });
+  // Without items, the people and receipt parts are laid out in full. With
+  // items, they fold into one row and each opens under it. Until it's known
+  // which of the two it is, and for whom, neither shows.
+  const topReady = Boolean(items && people.length > 0 && currentParticipantId);
+  const hasItems = topReady && items.length > 0;
 
-    try {
-      if (!currentParticipantId) {
-        // Expected (shown to the user, not reported)
-        throw new ConvexError("Must be joined to upload receipt");
-      }
-      const result = await parseReceipt({
-        sessionId: session._id,
-        participantId: currentParticipantId,
-        storageId,
-      });
+  // The people part with items. "folded" still waits for a confirmation to
+  // finish, and "folded-after-adding" for the host to be done adding too.
+  const [peopleFold, setPeopleFold] = useState<
+    "open" | "folded" | "folded-after-adding"
+  >("folded");
+  const [peopleHold, setPeopleHold] = useState<ParticipantsHold>(null);
+  const isConfirming = peopleHold === "confirming";
+  const peopleVisible =
+    !hasItems ||
+    peopleFold === "open" ||
+    isConfirming ||
+    (peopleFold === "folded-after-adding" && peopleHold === "adding");
 
-      if ("error" in result) {
-        // Check for validation rejection (non-receipt)
-        if ("rejection_reason" in result && result.rejection_reason) {
-          const limit = LIMIT_MESSAGES[result.rejection_reason];
-          if (limit) {
-            setReceiptState({ step: "limit", ...limit });
-            return;
-          }
-          const msg =
-            REJECTION_MESSAGES[result.rejection_reason] ||
-            REJECTION_MESSAGES.other;
-          setReceiptState({
-            step: "error",
-            message: `${msg.title}\n\n${msg.hint}`,
-          });
-          return;
-        }
-        // Existing parse error handling
-        const rawPreview =
-          "raw" in result && result.raw
-            ? `\n\nRaw response: ${result.raw.slice(0, 500)}`
-            : "";
-        setReceiptState({
-          step: "error",
-          message: `OCR failed: ${result.error}.${rawPreview}`,
-        });
-        return;
-      }
+  // The host's receipt part with items. A scan keeps it open until it works or
+  // its message is dismissed.
+  const scan = receiptScan.state;
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const isScanHeld = isHost && scan.step !== "idle";
+  const receiptVisible = !hasItems || (isHost && (receiptOpen || isScanHeld));
 
-      // Convert dollars to cents (negative lines become discounts)
-      const normalized = normalizeReceipt(result);
-
-      await addBulk({
-        sessionId: session._id,
-        items: normalized.items,
-        participantId: currentParticipantId,
-      });
-
-      if (result.merchant) {
-        await updateMerchant({
-          sessionId: session._id,
-          participantId: currentParticipantId,
-          merchant: result.merchant,
-        });
-      }
-
-      // Add fees and discounts from receipt
-      if (normalized.fees.length > 0) {
-        await addBulkFees({
-          sessionId: session._id,
-          participantId: currentParticipantId,
-          fees: normalized.fees,
-        });
-      }
-
-      // Pre-fill tip from handwritten detection (silent - no toast per user decision)
-      if (
-        "handwritten_tip" in result &&
-        result.handwritten_tip?.detected &&
-        result.handwritten_tip.amount !== null &&
-        result.handwritten_tip.confidence >=
-          HANDWRITTEN_TIP_CONFIDENCE_THRESHOLD
-      ) {
-        await updateTip({
-          sessionId: session._id,
-          tipType: "manual",
-          tipValue: Math.round(result.handwritten_tip.amount * 100), // convert dollars to cents
-          participantId: currentParticipantId,
-        });
-      }
-
-      // Reset to idle - items are now visible via real-time query
-      setReceiptState({ step: "idle" });
-    } catch (error) {
-      reportError(error);
-      setReceiptState({
-        step: "error",
-        message: getErrorMessage(
-          error,
-          "Something went wrong while scanning the receipt. Please try again.",
-        ),
-      });
+  // The first items fold everything, also after the bill was emptied
+  const [hadItems, setHadItems] = useState(false);
+  if (topReady && hasItems !== hadItems) {
+    setHadItems(hasItems);
+    if (hasItems) {
+      setPeopleFold("folded-after-adding");
+      setReceiptOpen(false);
     }
   }
 
-  // Back to the capture buttons, after an error or a limit notice
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+
+  const addItem = useMutation(api.items.add);
+
+  function handlePeopleTap() {
+    if (isConfirming) return;
+    if (peopleVisible) {
+      setPeopleFold("folded");
+    } else {
+      setPeopleFold("open");
+      setReceiptOpen(false);
+    }
+  }
+
+  function handleReceiptTap() {
+    if (!isHost) {
+      setShowReceiptImage(true);
+    } else if (!isScanHeld) {
+      setReceiptOpen(!receiptOpen);
+      if (!receiptOpen) setPeopleFold("folded");
+    }
+  }
+
+  // After a scan that didn't work: the capture buttons, ready for another try.
+  // Not a tap on the receipt button, so a name being typed isn't dropped.
+  function showCapture() {
+    setReceiptOpen(true);
+    setPeopleFold((fold) => (fold === "open" ? "folded-after-adding" : fold));
+  }
+
+  function handleClaimingForChange(id: Id<"participants"> | null) {
+    setClaimingForId(id);
+    if (id) setPeopleFold("folded");
+  }
+
+  function handlePick(source: PhotoSource) {
+    const input = source === "camera" ? cameraInputRef : galleryInputRef;
+    input.current?.click();
+  }
+
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    // Picking the same photo again should count as a change
+    e.target.value = "";
+    if (!file) return;
+    // The scan itself keeps the part open; once it works, it folds
+    setReceiptOpen(false);
+    if (!(await receiptScan.start(file))) showCapture();
+  }
+
   function handleDismiss() {
-    setReceiptState({ step: "idle" });
+    receiptScan.dismiss();
+    showCapture();
   }
 
   // Draft item handlers
@@ -241,141 +177,196 @@ export default function Items() {
   }
 
   return (
-    <div className="p-4 space-y-4">
+    <div ref={rootRef} className="p-4 space-y-4">
       <div>
-        {/* Who's Here section */}
-        {participants && participants.length > 0 && (
-          <ParticipantsList
-            sessionId={session._id}
-            participants={participants}
-            currentParticipantId={currentParticipantId}
+        {hasItems && (
+          <FoldedTop
+            people={people}
             isHost={isHost}
-            claimingForId={claimingFor?._id ?? null}
-            onClaimingForChange={setClaimingForId}
+            hasPhoto={Boolean(session.receiptImageId)}
+            scanStep={isHost ? scan.step : "idle"}
+            peopleOpen={peopleVisible}
+            peopleHeld={isConfirming}
+            onPeopleTap={handlePeopleTap}
+            receiptOpen={receiptVisible}
+            receiptHeld={isScanHeld}
+            onReceiptTap={handleReceiptTap}
           />
         )}
 
-        {/* Receipt section */}
-        <div className="mb-3">
-          <h2 className="text-lg font-semibold mb-2">Receipt</h2>
+        {/* The photo pickers. Always here, because items can arrive (and fold
+            the buttons away) while one is open. */}
+        {isHost && (
+          <>
+            {/* capture="environment" opens the camera directly on Android */}
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleFileChange}
+              className="hidden"
+              disabled={scan.step !== "idle"}
+            />
+            {/* No capture attribute: opens the file picker or gallery */}
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleFileChange}
+              className="hidden"
+              disabled={scan.step !== "idle"}
+            />
+          </>
+        )}
 
-          {/* Idle state: show capture UI */}
-          {receiptState.step === "idle" && (
-            <div>
-              {session.receiptImageId && (
-                <div className="mb-3">
-                  <p className="text-sm text-gray-600">
-                    {isHost
-                      ? "Receipt uploaded. Upload a new one to replace existing items."
-                      : "Receipt uploaded."}
+        {/* Who's Here section. Each part keeps its place in the tree whether
+            it's folded into the row or not, so changing layout keeps its
+            input and focus. */}
+        <div
+          id={PEOPLE_PART_ID}
+          data-focus-region="people"
+          hidden={!topReady || !peopleVisible}
+          {...(hasItems && { role: "group", "aria-label": "People" })}
+        >
+          {topReady && peopleVisible && (
+            <ParticipantsList
+              sessionId={session._id}
+              participants={people}
+              showHeading={!hasItems}
+              currentParticipantId={currentParticipantId}
+              isHost={isHost}
+              claimingForId={claimingFor?._id ?? null}
+              onClaimingForChange={handleClaimingForChange}
+              onHoldChange={setPeopleHold}
+            />
+          )}
+        </div>
+
+        {/* Receipt section */}
+        <div
+          id={RECEIPT_PART_ID}
+          data-focus-region="receipt"
+          hidden={!topReady || !receiptVisible}
+          {...(hasItems && { role: "group", "aria-label": "Receipt" })}
+        >
+          {topReady && receiptVisible && (
+            <div className="mb-3">
+              {!hasItems && (
+                <h2 className="text-lg font-semibold mb-2">Receipt</h2>
+              )}
+
+              {/* Capture UI, also while uploading */}
+              {(scan.step === "idle" || scan.step === "uploading") && (
+                <div>
+                  {session.receiptImageId && (
+                    <div className="mb-3">
+                      <p className="text-sm text-gray-600">
+                        {isHost
+                          ? "Receipt uploaded. Upload a new one to replace existing items."
+                          : "Receipt uploaded."}
+                      </p>
+                      <button
+                        onClick={() => setShowReceiptImage(true)}
+                        data-focus-target="view-receipt"
+                        className="text-sm text-blue-500 underline hover:text-blue-600"
+                      >
+                        View original receipt
+                      </button>
+                    </div>
+                  )}
+                  {isHost ? (
+                    <ReceiptCapture
+                      itemCount={items.length}
+                      isUploading={scan.step === "uploading"}
+                      onPick={handlePick}
+                    />
+                  ) : (
+                    !session.receiptImageId && (
+                      <p className="text-sm text-gray-600">
+                        The host can scan the receipt. You can also add items
+                        below.
+                      </p>
+                    )
+                  )}
+                </div>
+              )}
+
+              {/* Processing state */}
+              {scan.step === "processing" && (
+                <div className="text-center py-6">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto"></div>
+                  <p className="mt-3 text-gray-600">Analyzing receipt...</p>
+                  <p className="text-sm text-gray-500 mt-1">
+                    Extracting items with AI
                   </p>
+                </div>
+              )}
+
+              {/* Scan limit reached: items can still be added by hand below */}
+              {scan.step === "limit" && (
+                <div
+                  role="status"
+                  data-testid="scan-limit-notice"
+                  className="p-4 text-center bg-blue-50 border border-blue-100 rounded-lg"
+                >
+                  <p className="font-medium text-gray-900">{scan.title}</p>
+                  <p className="text-sm text-gray-600 mt-1">{scan.hint}</p>
                   <button
-                    onClick={() => setShowReceiptImage(true)}
-                    className="text-sm text-blue-500 underline hover:text-blue-600"
+                    onClick={handleDismiss}
+                    className="mt-3 min-h-[44px] px-4 py-2 bg-white border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors"
                   >
-                    View original receipt
+                    Got it
                   </button>
                 </div>
               )}
-              {isHost ? (
-                <ReceiptCapture
-                  sessionId={session._id}
-                  participantId={currentParticipantId}
-                  onUpload={handleReceiptUpload}
-                />
-              ) : (
-                // currentParticipantId is null until it's known who this is
-                currentParticipantId &&
-                !session.receiptImageId && (
-                  <p className="text-sm text-gray-600">
-                    The host can scan the receipt. You can also add items below.
-                  </p>
-                )
+
+              {/* Error state */}
+              {scan.step === "error" && (
+                <div className="text-center py-6">
+                  <div className="text-red-500 mb-3">
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="h-12 w-12 mx-auto"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                      />
+                    </svg>
+                  </div>
+                  {scan.message.includes("\n\n") ? (
+                    <>
+                      <p className="text-red-600 font-medium">
+                        {scan.message.split("\n\n")[0]}
+                      </p>
+                      <p className="text-sm text-gray-600 mt-1">
+                        {scan.message.split("\n\n")[1]}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-red-600 font-medium">
+                        Something went wrong
+                      </p>
+                      <p className="text-sm text-gray-600 mt-1">
+                        {scan.message}
+                      </p>
+                    </>
+                  )}
+                  <button
+                    onClick={handleDismiss}
+                    className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                  >
+                    Try Again
+                  </button>
+                </div>
               )}
-            </div>
-          )}
-
-          {/* Uploading state */}
-          {receiptState.step === "uploading" && (
-            <div className="text-center py-6">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto"></div>
-              <p className="mt-3 text-gray-600">Uploading...</p>
-            </div>
-          )}
-
-          {/* Processing state */}
-          {receiptState.step === "processing" && (
-            <div className="text-center py-6">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto"></div>
-              <p className="mt-3 text-gray-600">Analyzing receipt...</p>
-              <p className="text-sm text-gray-500 mt-1">
-                Extracting items with AI
-              </p>
-            </div>
-          )}
-
-          {/* Scan limit reached: items can still be added by hand below */}
-          {receiptState.step === "limit" && (
-            <div
-              role="status"
-              data-testid="scan-limit-notice"
-              className="p-4 text-center bg-blue-50 border border-blue-100 rounded-lg"
-            >
-              <p className="font-medium text-gray-900">{receiptState.title}</p>
-              <p className="text-sm text-gray-600 mt-1">{receiptState.hint}</p>
-              <button
-                onClick={handleDismiss}
-                className="mt-3 min-h-[44px] px-4 py-2 bg-white border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors"
-              >
-                Got it
-              </button>
-            </div>
-          )}
-
-          {/* Error state */}
-          {receiptState.step === "error" && (
-            <div className="text-center py-6">
-              <div className="text-red-500 mb-3">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  className="h-12 w-12 mx-auto"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                  />
-                </svg>
-              </div>
-              {receiptState.message.includes("\n\n") ? (
-                <>
-                  <p className="text-red-600 font-medium">
-                    {receiptState.message.split("\n\n")[0]}
-                  </p>
-                  <p className="text-sm text-gray-600 mt-1">
-                    {receiptState.message.split("\n\n")[1]}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="text-red-600 font-medium">
-                    Something went wrong
-                  </p>
-                  <p className="text-sm text-gray-600 mt-1">
-                    {receiptState.message}
-                  </p>
-                </>
-              )}
-              <button
-                onClick={handleDismiss}
-                className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
-              >
-                Try Again
-              </button>
             </div>
           )}
         </div>
@@ -409,6 +400,7 @@ export default function Items() {
                 </p>
                 <button
                   onClick={() => setClaimingForId(null)}
+                  data-focus-region="people"
                   className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors"
                 >
                   Done
@@ -478,11 +470,13 @@ export default function Items() {
 
       {/* Receipt Image Viewer Modal */}
       {session.receiptImageId && showReceiptImage && (
-        <ReceiptImageViewer
-          sessionId={session._id}
-          storageId={session.receiptImageId}
-          onClose={() => setShowReceiptImage(false)}
-        />
+        <div data-focus-region="viewer">
+          <ReceiptImageViewer
+            sessionId={session._id}
+            storageId={session.receiptImageId}
+            onClose={() => setShowReceiptImage(false)}
+          />
+        </div>
       )}
     </div>
   );

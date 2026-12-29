@@ -1,4 +1,5 @@
 import { test, expect, type Browser, type Page } from "@playwright/test";
+import { openPeople, peopleButton } from "./items-top";
 
 async function createBill(browser: Browser) {
   const context = await browser.newContext();
@@ -87,6 +88,7 @@ test.describe("Host manages participants", () => {
       ).toContainText("Bob");
 
       // The host has no remove button on their own chip
+      await openPeople(host.page);
       await expect(
         host.page.getByRole("button", { name: "Remove Host from bill" }),
       ).toHaveCount(0);
@@ -110,7 +112,7 @@ test.describe("Host manages participants", () => {
 
       // Bob is gone and the item is unclaimed again
       await expect(chip(host.page, "Bob")).toHaveCount(0);
-      await expect(host.page.locator("text=Who's Here (1)")).toBeVisible();
+      await expect(peopleButton(host.page)).toContainText("1 person");
       await expect(
         host.page.locator(".rounded-lg").filter({ hasText: "Pizza" }),
       ).toContainText("Tap to claim");
@@ -150,6 +152,7 @@ test.describe("Host manages participants", () => {
         await host.page.click('button:has-text("Save")');
         await expect(host.page.locator(`text=${name}`)).toBeVisible();
       }
+      await openPeople(host.page);
       await host.page.click('button:has-text("+ Add person")');
       await host.page.fill('input[aria-label="Person\'s name"]', "Alice");
       await host.page.getByRole("button", { name: "Add", exact: true }).click();
@@ -161,11 +164,14 @@ test.describe("Host manages participants", () => {
         "button[aria-pressed]",
       );
       await aliceToggle.click();
-      await expect(aliceToggle).toHaveAttribute("aria-pressed", "true");
       const banner = host.page
         .getByRole("status")
         .filter({ hasText: "Claiming for Alice" });
       await expect(banner).toBeVisible();
+
+      // The people part folds by itself; opened again, Alice is selected
+      await openPeople(host.page);
+      await expect(aliceToggle).toHaveAttribute("aria-pressed", "true");
 
       // Tapping Pizza claims it for Alice, not the host
       const pizza = host.page
@@ -194,6 +200,7 @@ test.describe("Host manages participants", () => {
       // Re-entering and tapping the chip again also ends it
       await aliceToggle.click();
       await expect(banner).toBeVisible();
+      await openPeople(host.page);
       await aliceToggle.click();
       await expect(banner).toHaveCount(0);
 
@@ -212,6 +219,8 @@ test.describe("Host manages participants", () => {
 
       // Her taking over the spot ends the host's Claim-for mode
       await expect(banner).toHaveCount(0);
+      await openPeople(host.page);
+      await expect(chip(host.page, "Alice")).toBeVisible();
       await expect(
         chip(host.page, "Alice").locator("button[aria-pressed]"),
       ).toHaveCount(0);
@@ -246,6 +255,7 @@ test.describe("Host manages participants", () => {
         ).toBeVisible();
       }
 
+      await openPeople(page);
       await page.click('button:has-text("+ Add person")');
       await page.fill('input[aria-label="Person\'s name"]', "Alice");
       await page.getByRole("button", { name: "Add", exact: true }).click();
@@ -310,6 +320,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await page.click('button:has-text("Save")');
       await expect(item(page, name)).toContainText("Tap to claim");
     }
+    await openPeople(page);
     await chip(page, person).locator("button[aria-pressed]").click();
     for (const name of items) {
       await item(page, name).click();
@@ -393,13 +404,14 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await expect(joinToast(host.page)).toContainText("John");
 
       // The Pizza is theirs, and nobody was added
-      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(peopleButton(guestPage)).toContainText("2 people");
       const pizza = item(guestPage, "Pizza");
       await expect(pizza.getByTestId("claimer-chips")).toHaveText("John");
       await expect(pizza).toHaveClass(/bg-blue-50/);
 
       // The host sees John instead of Jon
-      await expect(host.page.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(peopleButton(host.page)).toContainText("2 people");
+      await openPeople(host.page);
       await expect(chip(host.page, "John")).toBeVisible();
       await expect(chip(host.page, "John")).not.toContainText("not joined yet");
       await expect(chip(host.page, "Jon")).toHaveCount(0);
@@ -559,10 +571,11 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await spot(guestPage, "Jon").click();
       await guestPage.click('button:has-text("Join Bill")');
       await expect(guestPage).toHaveURL(`/bill/${host.code}/items`);
-      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(peopleButton(guestPage)).toContainText("2 people");
       await expect(
         item(guestPage, "Pizza").getByTestId("claimer-chips"),
       ).toHaveText("John");
+      await openPeople(host.page);
       await expect(chip(host.page, "John")).toBeVisible();
       await expect(chip(host.page, "Jon")).toHaveCount(0);
     } finally {
@@ -669,19 +682,21 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await guestPage.goto(`/bill/${host.code}`);
       await guestPage.fill("input#join-name", "John");
       await guestPage.click('button:has-text("Join Bill")');
-      await expect(guestPage.locator("text=Who's Here (3)")).toBeVisible();
+      await expect(peopleButton(guestPage)).toContainText("3 people");
       const pizza = item(guestPage, "Pizza");
       const salad = item(guestPage, "Salad");
       await pizza.click();
       await expect(pizza.getByTestId("claimer-chips")).toHaveText("JonJohn");
 
       // The host is claiming for Jon when John takes over
+      await openPeople(host.page);
       await chip(host.page, "Jon").locator("button[aria-pressed]").click();
       const banner = host.page.getByTestId("claim-for-banner");
       await expect(banner).toBeVisible();
       await expect(joinToast(host.page)).toHaveCount(0);
 
       // Cancelling once first
+      await openPeople(guestPage);
       await expect(
         guestPage.locator("text=Did the host add you under another name?"),
       ).toBeVisible();
@@ -696,7 +711,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await guestPage.getByRole("button", { name: "That's me" }).click();
 
       // Jon is gone, both items are John's, the Pizza only once
-      await expect(guestPage.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(peopleButton(guestPage)).toContainText("2 people");
       await expect(question).toHaveCount(0);
       await expect(chip(guestPage, "Jon")).toHaveCount(0);
       await expect(pizza.getByTestId("claimer-chips")).toHaveText("John");
@@ -704,7 +719,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await expect(guestPage).toHaveURL(`/bill/${host.code}/items`);
 
       // The host's Claim-for mode ended, with no "joined" toast
-      await expect(host.page.locator("text=Who's Here (2)")).toBeVisible();
+      await expect(peopleButton(host.page)).toContainText("2 people");
       await expect(banner).toHaveCount(0);
       await expect(joinToast(host.page)).toHaveCount(0);
 

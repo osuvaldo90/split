@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "@playwright/test";
+import { openReceipt, receiptButton } from "./items-top";
 
 // The receipt scan is mocked: on a local Convex backend, uploading this exact
 // fixture returns canned items instead of calling the Anthropic API (see
@@ -51,6 +52,7 @@ test.describe("Receipt Flow", () => {
     await expect(page.getByText("E2E Test Bistro")).toBeVisible();
 
     // The uploaded image can be viewed again
+    await openReceipt(page);
     await expect(
       page.getByRole("button", { name: "View original receipt" }),
     ).toBeVisible();
@@ -69,17 +71,25 @@ test.describe("Receipt Flow", () => {
     await page.click('button:has-text("Start Bill")');
     await expect(page).toHaveURL(/\/bill\/[A-Z0-9]{6}\/items/);
 
-    async function uploadReceipt() {
+    async function uploadReceipt({ rescan }: { rescan: boolean }) {
       const fileChooserPromise = page.waitForEvent("filechooser");
       await page.getByRole("button", { name: "Choose Image" }).click();
+      if (rescan) {
+        await expect(page.getByTestId("replace-question")).toContainText(
+          "Replace all 3 items with the new receipt?",
+        );
+        await page.getByRole("button", { name: "Replace" }).click();
+      }
       await (await fileChooserPromise).setFiles(RECEIPT_FIXTURE);
     }
 
     // Use the bill's 10 scans; each one replaces the 3 items
     const notice = page.getByTestId("scan-limit-notice");
     for (let i = 0; i < 10; i++) {
-      await uploadReceipt();
-      // The button is back once the upload and scan are done
+      await uploadReceipt({ rescan: i > 0 });
+      // The receipt folds once the upload and scan are done. Opening it brings
+      // the button back.
+      await openReceipt(page);
       await expect(
         page.getByRole("button", { name: "Choose Image" }),
       ).toBeVisible();
@@ -87,7 +97,7 @@ test.describe("Receipt Flow", () => {
     }
 
     // The next one shows a friendly notice, not an error
-    await uploadReceipt();
+    await uploadReceipt({ rescan: true });
     await expect(notice).toContainText(
       "This bill has used its scans for today",
     );
@@ -146,7 +156,11 @@ test.describe("Receipt Flow", () => {
     const fileChooserPromise = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Choose Image" }).click();
     await (await fileChooserPromise).setFiles(RECEIPT_FIXTURE);
-    await guest.getByRole("button", { name: "View original receipt" }).click();
+    await expect(
+      guest.getByRole("heading", { name: "Items (3)" }),
+    ).toBeVisible();
+    await expect(receiptButton(guest)).toContainText("View photo");
+    await receiptButton(guest).click();
     await expect(guest.getByRole("img", { name: "Receipt" })).toBeVisible();
     await guestContext.close();
   });
