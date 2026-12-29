@@ -341,15 +341,17 @@ export async function controlScans(page: Page) {
  */
 export async function controlConnection(page: Page) {
   let isCut = false;
+  let failedTries = 0;
   const open = new Set<{ page: WebSocketRoute; server: WebSocketRoute }>();
   await page.routeWebSocket(/\/sync$/, (ws) => {
     if (isCut) {
+      failedTries++;
       ws.close();
       return;
     }
     open.add({ page: ws, server: ws.connectToServer() });
   });
-  const banner = page.getByText(/^(Reconnecting\.\.\.|Connection lost)$/);
+  const banner = page.getByText(/^(Connecting|Reconnecting)\.\.\.$/);
   return {
     async cut() {
       isCut = true;
@@ -366,6 +368,8 @@ export async function controlConnection(page: Page) {
       // The page waits longer after each failed try
       await expect(banner).toHaveCount(0, { timeout: 20_000 });
     },
+    /** How often the page has tried to connect in vain. */
+    failedTries: () => failedTries,
   };
 }
 

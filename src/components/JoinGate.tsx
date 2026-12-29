@@ -8,6 +8,7 @@ import { getLastUsedName, setLastUsedName } from "../lib/userPreferences";
 import { storeParticipant } from "../lib/sessionStorage";
 import { addBillToHistory } from "../lib/billHistory";
 import { useSpotPicker } from "../lib/useSpotPicker";
+import { ConnectionLine } from "./ConnectionStatus";
 import SpotPicker from "./SpotPicker";
 
 interface JoinGateProps {
@@ -85,7 +86,7 @@ export default function JoinGate({
           {session.code}
         </span>
         <p className="text-sm text-gray-600 mt-1">
-          Hosted by {session.hostName}
+          <ConnectionLine>Hosted by {session.hostName}</ConnectionLine>
         </p>
       </div>
 

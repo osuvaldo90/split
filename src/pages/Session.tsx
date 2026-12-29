@@ -10,6 +10,10 @@ import BillToast, {
   JoinedMessage,
 } from "../components/BillToast";
 import PhotoCheck from "../components/PhotoCheck";
+import {
+  ConnectionLine,
+  ConnectionStrip,
+} from "../components/ConnectionStatus";
 import QrCodeButton from "../components/QrCodeButton";
 import TabNavigation from "../components/TabNavigation";
 import { useBillToasts } from "../lib/billToasts";
@@ -180,36 +184,48 @@ export default function Session() {
   // Loading state
   if (session === undefined) {
     return (
-      <div className="p-4">
-        <p className="text-gray-500">Loading bill...</p>
-      </div>
+      <>
+        <ConnectionStrip />
+        <div className="p-4">
+          <p className="text-gray-500">Loading bill...</p>
+        </div>
+      </>
     );
   }
 
   // Session not found
   if (session === null) {
     return (
-      <div className="p-4 text-center">
-        <h1 className="text-xl font-semibold text-gray-900 mb-2">
-          Bill Not Found
-        </h1>
-        <p className="text-gray-600 mb-4">
-          Code "{code}" doesn't match any active bill. It might have expired or
-          there's a typo.
-        </p>
-        <Link to="/" className="text-blue-500 hover:text-blue-600 font-medium">
-          ← Start a new bill
-        </Link>
-      </div>
+      <>
+        <ConnectionStrip />
+        <div className="p-4 text-center">
+          <h1 className="text-xl font-semibold text-gray-900 mb-2">
+            Bill Not Found
+          </h1>
+          <p className="text-gray-600 mb-4">
+            Code "{code}" doesn't match any active bill. It might have expired
+            or there's a typo.
+          </p>
+          <Link
+            to="/"
+            className="text-blue-500 hover:text-blue-600 font-medium"
+          >
+            ← Start a new bill
+          </Link>
+        </div>
+      </>
     );
   }
 
   // Removed by the host: the effect above sends them home
   if (wasRemoved) {
     return (
-      <div className="p-4">
-        <p className="text-gray-500">Leaving bill...</p>
-      </div>
+      <>
+        <ConnectionStrip />
+        <div className="p-4">
+          <p className="text-gray-500">Leaving bill...</p>
+        </div>
+      </>
     );
   }
 
@@ -309,7 +325,11 @@ export default function Session() {
             {session.code}
           </span>
           <p className="text-xs text-blue-500 mt-1">
-            {copied ? "Copied!" : "tap to copy URL"}
+            {copied ? (
+              "Copied!"
+            ) : (
+              <ConnectionLine>tap to copy URL</ConnectionLine>
+            )}
           </p>
         </button>
 
