@@ -4,7 +4,7 @@ import { SPOT_GONE_MESSAGE } from "../../convex/validation";
 import { getErrorMessage } from "./errorReporting";
 
 interface SpotPickerOptions {
-  // Everyone on the bill; undefined while loading or when there is no bill
+  // Everyone on the bill; undefined while loading
   participants: Doc<"participants">[] | undefined;
   // The join form's name field
   name: string;
@@ -17,7 +17,7 @@ function sameName(a: string, b: string) {
 
 /**
  * State for picking a spot the host added (someone who hasn't joined yet) on
- * a join form. Shown by SpotPicker.tsx; used by JoinGate and Home.
+ * the join page (JoinGate.tsx). Shown by SpotPicker.tsx.
  */
 export function useSpotPicker({
   participants = [],
@@ -62,14 +62,6 @@ export function useSpotPicker({
     setPickedId(spot._id);
   }
 
-  // Forget the pick, and the name it filled in (the form is now for another
-  // bill)
-  function reset() {
-    if (name === filledName) setName("");
-    setFilledName(null);
-    setPickedId(null);
-  }
-
   // Once the joiner has been told the spot is gone, let them join without it (a
   // spot selected by name alone drops off the live list by itself)
   function handleJoinError(error: unknown) {
@@ -83,7 +75,6 @@ export function useSpotPicker({
     // For participants.join: the tapped spot, or the one the typed name selects
     placeholderId: pickedId ?? selectedSpot?._id,
     toggleSpot,
-    reset,
     handleJoinError,
   };
 }

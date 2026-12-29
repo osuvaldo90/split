@@ -8,7 +8,7 @@ Real-time collaborative bill splitting for groups.
 
 - **Receipt OCR** - Snap a photo, AI extracts line items automatically
 - **Real-time sync** - Changes appear instantly for all participants
-- **Shareable codes** - 6-character codes to join any bill
+- **Shareable codes** - Every bill has a 6-character code. Share its link or QR code, or have friends type the code under "Have a bill code?" on the home page
 - **Collaborative claiming** - Multiple people can split the same item
 - **Smart calculations** - Tax and tip distributed proportionally
 

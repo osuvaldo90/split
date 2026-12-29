@@ -6,7 +6,7 @@ interface SpotPickerProps {
   name: string;
 }
 
-// On the join forms: the people the host added who haven't joined yet, so the
+// On the join page: the people the host added who haven't joined yet, so the
 // joiner can take their spot even if the host spelled their name differently.
 export default function SpotPicker({ picker, name }: SpotPickerProps) {
   const { spots, selectedSpot, hostName, toggleSpot } = picker;

@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useLocation } from "react-router";
 import { useMutation } from "../lib/convex";
 import { getErrorMessage } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
@@ -20,20 +21,19 @@ export default function JoinGate({
   participants,
   onJoined,
 }: JoinGateProps) {
-  const [name, setName] = useState("");
+  // A name typed on the home page before entering this bill's code comes along
+  // with the navigation. Otherwise start with the last name used.
+  const location = useLocation();
+  const [name, setName] = useState(() => {
+    const typedName = (location.state as { joinName?: string } | null)
+      ?.joinName;
+    return typedName?.trim() ? typedName : (getLastUsedName() ?? "");
+  });
   const [isJoining, setIsJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const joinSession = useMutation(api.participants.join);
   const spotPicker = useSpotPicker({ participants, name, setName });
-
-  // Pre-fill name from localStorage on mount
-  useEffect(() => {
-    const savedName = getLastUsedName();
-    if (savedName) {
-      setName(savedName);
-    }
-  }, []);
 
   async function handleJoin() {
     if (!name.trim() || isJoining) return;
