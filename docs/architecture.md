@@ -24,8 +24,11 @@ sessions
   |     |-- quantity
   |
   +-- claims (by sessionId, itemId, participantId)
-        |-- claimedBy (who made it, if someone else)
-        Links participants to items they're paying for
+  |     |-- claimedBy (who made it, if someone else)
+  |     Links participants to items they're paying for
+  |
+  +-- uploadPasses (by sessionId)
+        One per passed photo check, used up by the photo's scan
 ```
 
 **Key relationships:**
@@ -147,6 +150,21 @@ Once a photo is uploaded, its scan belongs to the server, so a lost connection, 
 - A scan still running after 6 minutes is marked as failed
 - Pages loaded before this existed still call `actions/parseReceipt:parseReceipt` and save the reply themselves. The server saves those scans too, replies with an empty receipt, and ignores the page's `items:addBulk` and `fees:addBulk`
 
+### Photo Check
+
+While a deployment has both Turnstile keys, each photo gets a quick Cloudflare Turnstile check before it's uploaded. Most people notice nothing. Without the keys, photos go straight to `receipts:generateUploadUrl`.
+
+1. The page gets the site key from the `receipts:photoCheck` query, so it knows right away when the check is turned on or off
+2. When a photo is picked, the browser runs the check (`src/lib/turnstile.ts`) and gets a token
+3. `receipts:startUpload` checks that the caller is the bill's host, confirms the token with Cloudflare (`convex/turnstile.ts`), and returns an upload link and a pass
+4. `receiptScans:start` uses up the pass. It must be the host's own, under an hour old, and from before the photo was uploaded
+
+- Every photo and every new try gets a new check
+- If the check fails or can't load, the host sees why, can try again, and can add items by hand
+- A wrong secret, or Cloudflare not answering, refuses the upload and sends an alert
+- Pages from before the check existed are asked to refresh
+- Cloudflare's test keys work only on a local backend
+
 ### Daily Scan Limit
 
 Receipt scanning has a daily limit for the whole app and for each bill, counted in the `scanCounts` table.
@@ -181,6 +199,7 @@ See `.planning/phases/11-security-review/SECURITY-AUDIT.md` for the full securit
 | `convex/validation.ts`             | Input validation helpers               |
 | `convex/claims.ts`                 | Claim/unclaim mutations                |
 | `convex/receiptScans.ts`           | Receipt scans, run by the server       |
+| `convex/turnstile.ts`              | Photo check before an upload           |
 | `convex/scanLimit.ts`              | Daily receipt scan limits              |
 | `convex/sessions.ts`               | Session CRUD and code generation       |
 | `src/components/Summary.tsx`       | Totals: your share, others, whole bill |

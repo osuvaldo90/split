@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -7,12 +8,13 @@ import {
   useState,
 } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
-import { useMutation } from "./convex";
+import { useAction, useMutation } from "./convex";
 import {
   getErrorMessage,
   isExpectedError,
   reportError,
 } from "./errorReporting";
+import { PhotoCheckError, runPhotoCheck } from "./turnstile";
 import { api } from "../../convex/_generated/api";
 import type { CurrentScan, ScanFailure } from "../../convex/receiptScans";
 import { Id } from "../../convex/_generated/dataModel";
@@ -130,6 +132,15 @@ export interface ReceiptScan {
    * With an upload's error, also an older scan's that it took the place of.
    */
   dismiss: () => void;
+  photoCheck: PhotoCheckBox;
+}
+
+/** Where the check before an upload goes (components/PhotoCheck.tsx). */
+export interface PhotoCheckBox {
+  /** For the element that Cloudflare puts its check in */
+  containerRef: (el: HTMLElement | null) => (() => void) | undefined;
+  /** The check has something for the host to do. */
+  needsHost: boolean;
 }
 
 /**
@@ -143,7 +154,7 @@ export function useReceiptScan(
   participantId: Id<"participants"> | null,
   isHost: boolean,
 ): ReceiptScan {
-  const { scan, isLoading } = useCurrentScan(
+  const { scan, siteKey, isLoading } = useCurrentScan(
     sessionId,
     isHost ? participantId : null,
   );
@@ -163,8 +174,22 @@ export function useReceiptScan(
   const [dismissedScanId, setDismissedScanId] = useState<string | null>(null);
 
   const generateUploadUrl = useMutation(api.receipts.generateUploadUrl);
+  const startUpload = useAction(api.receipts.startUpload);
   const startScan = useMutation(api.receiptScans.start);
   const dismissScan = useMutation(api.receiptScans.dismiss);
+
+  const [checkNeedsHost, setCheckNeedsHost] = useState(false);
+  const checkContainer = useRef<HTMLElement | null>(null);
+  const checkAbort = useRef<AbortController | null>(null);
+  const checkContainerRef = useCallback((el: HTMLElement | null) => {
+    checkContainer.current = el;
+    if (!el) return;
+    return () => {
+      // The check goes with its container, so it would never end
+      checkContainer.current = null;
+      checkAbort.current?.abort();
+    };
+  }, []);
 
   function setLocal(id: Id<"sessions">, local: LocalState | undefined) {
     setLocals((prev) => ({ ...prev, [id]: local }));
@@ -193,22 +218,29 @@ export function useReceiptScan(
     }
     uploading.current.add(sessionId);
     setLocal(sessionId, { step: "uploading" });
+    let isUploaded = false;
     try {
-      const storageId = await upload(file);
+      const { uploadUrl, passId } = await getUploadUrl({
+        sessionId,
+        participantId,
+      });
+      const storageId = await upload(uploadUrl, file);
+      isUploaded = true;
       // Once this has gone through, the page knows about the scan
-      await startScan({ sessionId, participantId, storageId });
+      await startScan({ sessionId, participantId, storageId, passId });
       setLocal(sessionId, undefined);
     } catch (error) {
-      reportError(error);
+      const isCheckError = error instanceof PhotoCheckError;
+      if (!isCheckError) reportError(error);
       setLocal(sessionId, {
         step: "failed",
-        state: isExpectedError(error)
-          ? { step: "error", message: getErrorMessage(error, "") }
-          : {
-              step: "error",
-              message: UPLOAD_FAILED_MESSAGE,
-              uploadFailed: true,
-            },
+        state: {
+          step: "error",
+          message: isCheckError
+            ? error.message
+            : getErrorMessage(error, UPLOAD_FAILED_MESSAGE),
+          uploadFailed: !isUploaded || !isExpectedError(error),
+        },
         scanId: latestScanIds.current[sessionId] ?? null,
       });
     } finally {
@@ -216,8 +248,26 @@ export function useReceiptScan(
     }
   }
 
-  async function upload(file: File): Promise<Id<"_storage">> {
-    const uploadUrl = await generateUploadUrl();
+  /** Where to upload a photo to. While the check is on, it comes first. */
+  async function getUploadUrl(host: {
+    sessionId: Id<"sessions">;
+    participantId: Id<"participants">;
+  }): Promise<{ uploadUrl: string; passId?: Id<"uploadPasses"> }> {
+    if (!siteKey) return { uploadUrl: await generateUploadUrl() };
+    const abort = new AbortController();
+    checkAbort.current = abort;
+    const token = await runPhotoCheck(checkContainer.current, {
+      siteKey,
+      signal: abort.signal,
+      onInteractive: setCheckNeedsHost,
+    });
+    return await startUpload({ ...host, token });
+  }
+
+  async function upload(
+    uploadUrl: string,
+    file: File,
+  ): Promise<Id<"_storage">> {
     const result = await fetch(uploadUrl, {
       method: "POST",
       headers: { "Content-Type": file.type },
@@ -247,11 +297,21 @@ export function useReceiptScan(
     }
   }
 
-  return { state, isLoading, start, dismiss };
+  return {
+    state,
+    isLoading,
+    start,
+    dismiss,
+    photoCheck: {
+      containerRef: checkContainerRef,
+      needsHost: checkNeedsHost,
+    },
+  };
 }
 
 /**
- * The bill's current scan on the server. Null if there is none, for a guest
+ * The bill's current scan on the server, and the site key for the check before
+ * an upload (null while it's off). Null if there is none, for a guest
  * (pass no participantId), and if it can't be loaded: useQuery would throw then,
  * for example while the backend is still a version without this query, and take
  * the whole bill down.
@@ -259,7 +319,11 @@ export function useReceiptScan(
 function useCurrentScan(
   sessionId: Id<"sessions"> | undefined,
   participantId: Id<"participants"> | null,
-): { scan: CurrentScan | null; isLoading: boolean } {
+): {
+  scan: CurrentScan | null;
+  siteKey: string | null;
+  isLoading: boolean;
+} {
   const isSkipped = !sessionId || !participantId;
   const queries = useMemo(
     (): RequestForQueries =>
@@ -269,17 +333,25 @@ function useCurrentScan(
               query: api.receiptScans.current,
               args: { sessionId, participantId },
             },
+            siteKey: { query: api.receipts.photoCheck, args: {} },
           }
         : {},
     [sessionId, participantId],
   );
-  const result: CurrentScan | null | undefined | Error =
-    useQueries(queries).scan;
+  const results = useQueries(queries);
+  const result: CurrentScan | null | undefined | Error = results.scan;
+  const siteKey: string | null | undefined | Error = results.siteKey;
 
   const error = result instanceof Error ? result : null;
   useEffect(() => {
     if (error) reportError(error, { functionName: "receiptScans:current" });
   }, [error]);
+  const siteKeyError = siteKey instanceof Error ? siteKey : null;
+  useEffect(() => {
+    if (siteKeyError) {
+      reportError(siteKeyError, { functionName: "receipts:photoCheck" });
+    }
+  }, [siteKeyError]);
 
   const scan = result instanceof Error ? null : (result ?? null);
 
@@ -299,6 +371,7 @@ function useCurrentScan(
       scan && shownUntil !== null && shownUntil <= Date.now()
         ? { scanId: scan.scanId, status: "dismissed" }
         : scan,
-    isLoading: !isSkipped && result === undefined,
+    siteKey: siteKey instanceof Error ? null : (siteKey ?? null),
+    isLoading: !isSkipped && (result === undefined || siteKey === undefined),
   };
 }
