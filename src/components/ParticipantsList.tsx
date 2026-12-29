@@ -1,18 +1,18 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation } from "../lib/convex";
 import { getErrorMessage } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
-import { FOCUS_RING } from "../lib/styles";
+import type { AddPerson } from "../lib/useAddPerson";
+import { useBoxFocus } from "../lib/useBoxFocus";
 
 /**
- * What would be lost if this list went away now: a remove or take-a-spot
- * confirmation, or else the add form.
+ * What the host or guest is in the middle of: a remove or take-a-spot
+ * confirmation, or else adding someone, with focus or a name in the name box.
  */
 export type ParticipantsHold = "confirming" | "adding" | null;
 
 interface ParticipantsListProps {
-  sessionId: Id<"sessions">;
   // In the order to show them
   participants: Doc<"participants">[];
   currentParticipantId: Id<"participants"> | null;
@@ -22,16 +22,17 @@ interface ParticipantsListProps {
   claimingForId: Id<"participants"> | null;
   onClaimingForChange: (participantId: Id<"participants"> | null) => void;
   onHoldChange: (hold: ParticipantsHold) => void;
+  // What's in the host's name box, kept while this list is folded away
+  addPerson: AddPerson;
 }
 
 // The people part: everyone on the bill. The host can also add people by name
-// (placeholders until someone takes their spot) and remove anyone but
-// themselves. With items on the bill, tapping anyone else, joined or not,
-// selects them for "Claim for" mode (see Items.tsx). For everyone but the host,
-// tapping someone who hasn't joined yet offers to take that spot (the host
-// added them under another name).
+// in the box under the names (placeholders until someone takes their spot) and
+// remove anyone but themselves. With items on the bill, tapping anyone else,
+// joined or not, selects them for "Claim for" mode (see Items.tsx). For everyone
+// but the host, tapping someone who hasn't joined yet offers to take that spot
+// (the host added them under another name).
 export default function ParticipantsList({
-  sessionId,
   participants,
   currentParticipantId,
   isHost,
@@ -39,11 +40,11 @@ export default function ParticipantsList({
   claimingForId,
   onClaimingForChange,
   onHoldChange,
+  addPerson,
 }: ParticipantsListProps) {
-  const [isAdding, setIsAdding] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const nameBoxRef = useRef<HTMLInputElement>(null);
+  const isTypingName = useBoxFocus(nameBoxRef) || addPerson.hasName;
+  const canAdd = addPerson.hasName && !addPerson.isAdding;
 
   const [pendingRemovalId, setPendingRemovalId] =
     useState<Id<"participants"> | null>(null);
@@ -55,7 +56,6 @@ export default function ParticipantsList({
   const [isTakingOver, setIsTakingOver] = useState(false);
   const [takeoverError, setTakeoverError] = useState<string | null>(null);
 
-  const addParticipant = useMutation(api.participants.addByHost);
   const removeParticipant = useMutation(api.participants.remove);
   const takeOverPlaceholder = useMutation(api.participants.takeOverPlaceholder);
 
@@ -81,7 +81,7 @@ export default function ParticipantsList({
       (pendingTakeover !== null || isTakingOver || takeoverError !== null));
   const hold: ParticipantsHold = confirming
     ? "confirming"
-    : isHost && isAdding
+    : isHost && isTypingName
       ? "adding"
       : null;
   // Before the browser paints, so the parent never acts on an outdated hold
@@ -90,29 +90,13 @@ export default function ParticipantsList({
     return () => onHoldChange(null);
   }, [hold, onHoldChange]);
 
-  async function handleAdd() {
-    if (!currentParticipantId || !newName.trim() || isSubmitting) return;
-    setIsSubmitting(true);
-    setAddError(null);
-    try {
-      await addParticipant({
-        sessionId,
-        name: newName.trim(),
-        hostParticipantId: currentParticipantId,
-      });
-      // Stay open so the host can add several people in a row
-      setNewName("");
-    } catch (err) {
-      setAddError(getErrorMessage(err, "Failed to add person"));
-    } finally {
-      setIsSubmitting(false);
+  function handleAddClick(e: React.MouseEvent<HTMLButtonElement>) {
+    // Pressed with the keyboard: on to the box, for the next name. Never after
+    // a tap, which would bring up a phone's keyboard.
+    if (e.detail === 0 && document.activeElement === e.currentTarget) {
+      nameBoxRef.current?.focus();
     }
-  }
-
-  function handleCancelAdd() {
-    setIsAdding(false);
-    setNewName("");
-    setAddError(null);
+    addPerson.add();
   }
 
   async function handleConfirmRemove() {
@@ -245,15 +229,6 @@ export default function ParticipantsList({
             </div>
           );
         })}
-        {isHost && !isAdding && (
-          <button
-            onClick={() => setIsAdding(true)}
-            data-focus-target="add-person"
-            className={`px-2 py-0.5 border border-dashed border-gray-300 rounded-full text-sm text-gray-600 hover:border-gray-400 hover:text-gray-700 transition-colors ${FOCUS_RING}`}
-          >
-            + Add person
-          </button>
-        )}
       </div>
 
       {/* How to take a spot the host added under another name */}
@@ -338,46 +313,51 @@ export default function ParticipantsList({
         </div>
       )}
 
-      {/* Add person form */}
-      {isHost && isAdding && (
+      {/* Add someone by name. Always here for the host. */}
+      {isHost && (
         <div className="mt-2 space-y-2">
           <div className="flex gap-2">
+            {/* Never off, also while adding: that would close a phone's
+                keyboard */}
             <input
+              ref={nameBoxRef}
               type="text"
-              value={newName}
-              onChange={(e) => {
-                setNewName(e.target.value);
-                setAddError(null);
-              }}
+              value={addPerson.name}
+              onChange={(e) => addPerson.change(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") handleAdd();
-                if (e.key === "Escape") handleCancelAdd();
+                if (e.key === "Enter") addPerson.add();
+                if (e.key === "Escape") addPerson.change("");
               }}
               placeholder="Name"
               aria-label="Person's name"
               autoCapitalize="words"
-              autoFocus
-              className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="flex-1 min-w-0 min-h-[44px] px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
+            {/* aria-disabled, as a disabled button would take focus from the
+                box when tapped */}
             <button
-              onClick={handleAdd}
-              disabled={!newName.trim() || isSubmitting}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-500 rounded-lg hover:bg-blue-600 active:bg-blue-700 transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed"
+              type="button"
+              onMouseDown={(e) => e.preventDefault()} // Focus stays in the box
+              onClick={handleAddClick}
+              aria-disabled={!canAdd || undefined}
+              className={`min-h-[44px] px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors ${
+                canAdd
+                  ? "bg-blue-500 hover:bg-blue-600 active:bg-blue-700"
+                  : "bg-gray-300 cursor-not-allowed"
+              }`}
             >
-              {isSubmitting ? "Adding..." : "Add"}
-            </button>
-            <button
-              onClick={handleCancelAdd}
-              className="px-3 py-2 text-sm text-gray-600 hover:text-gray-800"
-            >
-              Done
+              {addPerson.isAdding ? "Adding..." : "Add"}
             </button>
           </div>
-          {addError && <p className="text-sm text-red-600">{addError}</p>}
-          <p className="text-xs text-gray-500">
-            They can pick this name when they join, even if they spell it
-            differently.
-          </p>
+          {addPerson.error && (
+            <p className="text-sm text-red-600">{addPerson.error}</p>
+          )}
+          {isTypingName && (
+            <p className="text-xs text-gray-500">
+              They can pick this name when they join, even if they spell it
+              differently.
+            </p>
+          )}
         </div>
       )}
     </div>

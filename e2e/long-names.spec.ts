@@ -196,7 +196,6 @@ test.describe("Long participant names", () => {
       // Host adds a second long name, who hasn't joined yet
       const placeholderName = "W".repeat(100);
       await openPeople(hostPage);
-      await hostPage.click('button:has-text("+ Add person")');
       await hostPage.fill(
         'input[aria-label="Person\'s name"]',
         placeholderName,

@@ -312,7 +312,7 @@ test("E2E-79: keyboard focus stays by the error, and an error never takes it", a
   uploads.hold();
   await rescan(host, scans.photo);
   await openPeople(host);
-  await host.getByRole("button", { name: "+ Add person" }).click();
+  await nameInput(host).click();
   await host.keyboard.type("Ju");
   uploads.release();
   await expectError(host, SCAN);

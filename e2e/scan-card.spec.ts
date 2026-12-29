@@ -539,7 +539,7 @@ test.describe("The scan card on a bill without items", () => {
     await scan(host, scans.photo);
     await expect(reading(host)).toBeVisible();
     await openPeople(host);
-    await host.getByRole("button", { name: "+ Add person" }).click();
+    await nameInput(host).click();
     await host.keyboard.type("Sa");
     scans.release();
     await expect(
@@ -549,7 +549,8 @@ test.describe("The scan card on a bill without items", () => {
     await host.keyboard.type("m");
     await expect(nameInput(host)).toHaveValue("Sam");
     await expect(part(host, "receipt")).toBeHidden();
-    await part(host, "people").getByRole("button", { name: "Done" }).click();
+    await host.keyboard.press("Escape");
+    await peopleButton(host).click();
     await expectFolded(host);
 
     // Now there is something to claim: tapping a name folds the people part
@@ -566,7 +567,7 @@ test.describe("The scan card on a bill without items", () => {
 
     // The name survives the last items going, too
     await openPeople(host);
-    await host.getByRole("button", { name: "+ Add person" }).click();
+    await nameInput(host).click();
     await host.keyboard.type("Sam");
     for (const name of ["Margherita Pizza", "Caesar Salad", "Lemonade"]) {
       await deleteItem(host, name);
