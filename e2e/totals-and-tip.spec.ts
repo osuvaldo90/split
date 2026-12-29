@@ -79,8 +79,8 @@ const percent = (page: Page) =>
   page.getByRole("button", { name: "Percent (%)" });
 const dollars = (page: Page) =>
   page.getByRole("button", { name: "Dollars ($)" });
-const feesSwitch = (page: Page) =>
-  page.getByRole("switch", { name: "Tip on taxes & fees too" });
+const totalSwitch = (page: Page) =>
+  page.getByRole("switch", { name: "Tip on total" });
 /** The Tip card on Tax & Tip. */
 const tipCard = (page: Page) =>
   page.locator(".rounded-lg").filter({
@@ -167,7 +167,7 @@ test.describe("Totals and tip", () => {
       await expect(tipCard(host.page)).toContainText("Not set yet");
       await expect(tipCard(host.page)).toContainText("Enter 0 for no tip.");
       await expect(tipBox(host.page)).toHaveValue("");
-      await expect(feesSwitch(host.page)).toHaveCount(0);
+      await expect(totalSwitch(host.page)).toHaveCount(0);
       await expect(tipCard(guest.page)).toHaveText(
         "Tip(set by host)Not set yet",
       );
@@ -178,13 +178,14 @@ test.describe("Totals and tip", () => {
         await expect(wholeBill(page)).toContainText("Tip:Not set yet");
       }
 
-      // 20%, on taxes & fees too by default
+      // 20%, on the total (items, taxes & fees) by default
       await tipBox(host.page).fill("20");
-      await expect(feesSwitch(host.page)).toBeChecked(); // While typing
+      await expect(totalSwitch(host.page)).toBeChecked(); // While typing
+      await expect(totalSwitch(host.page)).toHaveText("Tip on total");
       await tipBox(host.page).blur();
       await expect(tipCard(host.page)).toContainText("Tip total:$32.94");
       await expect(tipCard(guest.page)).toHaveText(
-        "Tip(set by host)20% of items, taxes & feesTip total:$32.94",
+        "Tip(set by host)20% of totalTip total:$32.94",
       );
       await expect(wholeBill(guest.page)).toContainText("Whole bill$197.64");
       await expect(tipCard(guest.page).getByRole("button")).toHaveCount(0);
@@ -194,7 +195,7 @@ test.describe("Totals and tip", () => {
       await expectTall(
         percent(host.page),
         dollars(host.page),
-        feesSwitch(host.page),
+        totalSwitch(host.page),
       );
       const [percentBox, dollarsBox, inputBox] = await Promise.all(
         [percent(host.page), dollars(host.page), tipBox(host.page)].map(
@@ -207,12 +208,13 @@ test.describe("Totals and tip", () => {
       expect(Math.abs(inputBox.height - percentBox.height)).toBeLessThan(8);
       await expectNoHorizontalScroll(host.page);
 
-      // Off: on the items only, with the percentage kept
-      await feesSwitch(host.page).click();
-      await expect(feesSwitch(host.page)).not.toBeChecked();
+      // Off: on the items subtotal, with the percentage kept
+      await totalSwitch(host.page).click();
+      await expect(totalSwitch(host.page)).not.toBeChecked();
+      await expect(totalSwitch(host.page)).toHaveText("Tip on items subtotal");
       await expect(tipBox(host.page)).toHaveValue("20");
       await expect(tipCard(guest.page)).toHaveText(
-        "Tip(set by host)20% of itemsTip total:$30.50",
+        "Tip(set by host)20% of items subtotalTip total:$30.50",
       );
       await expect(wholeBill(guest.page)).toContainText("$195.20");
 
@@ -226,7 +228,7 @@ test.describe("Totals and tip", () => {
       await expect(tipCard(guest.page)).toContainText("Not set yet");
       await setTip(host.page, "25");
       await expect(tipBox(host.page)).toHaveValue("25.00");
-      await expect(feesSwitch(host.page)).toHaveCount(0);
+      await expect(totalSwitch(host.page)).toHaveCount(0);
       await expect(tipCard(guest.page)).toHaveText(
         "Tip(set by host)Set amountTip total:$25.00",
       );
@@ -240,7 +242,7 @@ test.describe("Totals and tip", () => {
       await percent(host.page).click();
       await expect(tipCard(guest.page)).toContainText("Not set yet");
       await setTip(host.page, "20");
-      await expect(feesSwitch(host.page)).toBeChecked();
+      await expect(totalSwitch(host.page)).toBeChecked();
       await expect(tipCard(guest.page)).toContainText("$32.94");
 
       // Emptied, and text without a number in it: not set
@@ -291,7 +293,7 @@ test.describe("Totals and tip", () => {
       await tipBox(host.page).focus();
       await tipBox(host.page).blur();
       await setTip(host.page, "12");
-      await expect(tipCard(guest.page)).toContainText("12% of items");
+      await expect(tipCard(guest.page)).toContainText("12% of total");
       await tipBox(host.page).focus();
       await tipBox(host.page).blur();
       await dollars(host.page).click();
@@ -312,7 +314,7 @@ test.describe("Totals and tip", () => {
       await expect(tipCard(guest.page)).toContainText("Not set yet");
       await expect(tipBox(host.page)).toHaveValue("2");
       await tipBox(host.page).blur();
-      await expect(tipCard(guest.page)).toContainText("2% of items");
+      await expect(tipCard(guest.page)).toContainText("2% of total");
       await expect(tipBox(second)).toHaveValue("2");
       await second.close();
 
@@ -356,7 +358,7 @@ test.describe("Totals and tip", () => {
       await openTab(host.page, "Tax & Tip");
       await percent(host.page).click();
       await setTip(host.page, "15");
-      await expect(tipCard(guest.page)).toContainText("15% of items");
+      await expect(tipCard(guest.page)).toContainText("15% of total");
       await setTip(host.page, "150");
       await expect(host.page.getByRole("alert")).toHaveText(
         "Tip percent cannot exceed 100%",
@@ -587,7 +589,7 @@ test.describe("Totals and tip", () => {
       await openTab(host.page, "Tax & Tip");
       await addFee(host.page, "5.00");
       await setTip(host.page, "20");
-      await expect(tipCard(host.page)).toContainText("Tip on taxes & fees too");
+      await expect(tipCard(host.page)).toContainText("Tip on total");
       await expect(host.page.getByText("Tip total:")).toHaveCount(0);
       await expect(wholeBill(host.page)).toHaveCount(0);
 
