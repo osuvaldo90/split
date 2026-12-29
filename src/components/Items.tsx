@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router";
 import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
@@ -64,8 +64,13 @@ export default function Items() {
   // With items, people and receipt fold into one row and each opens under it.
   // Without items, the host scans the receipt in a card where the items will
   // go, and only people are in the row. Until it's known which of the two it
-  // is, and for whom, neither shows.
-  const topReady = Boolean(items && people.length > 0 && currentParticipantId);
+  // is, for whom, and how the host's scan is doing, neither shows.
+  const topReady = Boolean(
+    items &&
+    people.length > 0 &&
+    currentParticipantId &&
+    !receiptScan.isLoading,
+  );
   const hasItems = topReady && items.length > 0;
   const isEmpty = topReady && items.length === 0;
 
@@ -82,14 +87,10 @@ export default function Items() {
     (peopleFold === "folded-after-adding" && peopleHold === "adding");
 
   // The host's receipt part, only with items. A scan keeps it open until it
-  // works or its message is dismissed. One that is filling an empty bill has
-  // worked already, so the part doesn't open for it.
+  // works or its message is dismissed.
   const scan = receiptScan.state;
   const [receiptOpen, setReceiptOpen] = useState(false);
-  const isScanHeld =
-    isHost &&
-    scan.step !== "idle" &&
-    !(scan.step === "processing" && scan.savingFirstItems);
+  const isScanHeld = isHost && scan.step !== "idle";
   const receiptVisible = hasItems && isHost && (receiptOpen || isScanHeld);
 
   // The first items fold everything, also after the bill was emptied
@@ -101,12 +102,6 @@ export default function Items() {
       setReceiptOpen(false);
     }
   }
-
-  // For showCapture, which can run long after the photo was picked
-  const hasItemsRef = useRef(hasItems);
-  useLayoutEffect(() => {
-    hasItemsRef.current = hasItems;
-  }, [hasItems]);
 
   const canPick = scan.step === "idle" || scan.step === "error";
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -133,15 +128,6 @@ export default function Items() {
     }
   }
 
-  // After a scan that didn't work: the capture buttons, ready for another try.
-  // Not a tap on the receipt button, so a name being typed isn't dropped.
-  // Without items, the card brings its own buttons back.
-  function showCapture() {
-    if (!hasItemsRef.current) return;
-    setReceiptOpen(true);
-    setPeopleFold((fold) => (fold === "open" ? "folded-after-adding" : fold));
-  }
-
   function handleClaimingForChange(id: Id<"participants"> | null) {
     setClaimingForId(id);
     if (id) setPeopleFold("folded");
@@ -152,19 +138,24 @@ export default function Items() {
     input.current?.click();
   }
 
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     // Picking the same photo again should count as a change
     e.target.value = "";
     if (!file) return;
     // The scan itself keeps the part open; once it works, it folds
     setReceiptOpen(false);
-    if (!(await receiptScan.start(file))) showCapture();
+    receiptScan.start(file);
   }
 
+  // After a scan that didn't work: the capture buttons, ready for another try.
+  // Not a tap on the receipt button, so a name being typed isn't dropped.
+  // Without items, the card brings its own buttons back.
   function handleDismiss() {
     receiptScan.dismiss();
-    showCapture();
+    if (!hasItems) return;
+    setReceiptOpen(true);
+    setPeopleFold((fold) => (fold === "open" ? "folded-after-adding" : fold));
   }
 
   // Draft item handlers
@@ -206,7 +197,7 @@ export default function Items() {
             isHost={isHost}
             hasItems={hasItems}
             hasPhoto={Boolean(session.receiptImageId)}
-            scanStep={isScanHeld ? scan.step : "idle"}
+            scan={scan}
             peopleOpen={peopleVisible}
             peopleHeld={isConfirming}
             onPeopleTap={handlePeopleTap}

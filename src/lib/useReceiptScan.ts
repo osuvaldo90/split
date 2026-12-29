@@ -1,24 +1,36 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { useAction, useMutation } from "./convex";
-import { getErrorMessage, reportError } from "./errorReporting";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import { useQueries, type RequestForQueries } from "convex/react";
+import { useMutation } from "./convex";
+import {
+  getErrorMessage,
+  isExpectedError,
+  reportError,
+} from "./errorReporting";
 import { api } from "../../convex/_generated/api";
-import { normalizeReceipt } from "../../convex/receiptNormalizer";
+import type { CurrentScan, ScanFailure } from "../../convex/receiptScans";
 import { Id } from "../../convex/_generated/dataModel";
 
 // Receipt processing state machine
 export type ReceiptScanState =
   | { step: "idle" }
   | { step: "uploading" }
-  // savingFirstItems: it worked, and is filling a bill that had no items
-  | { step: "processing"; savingFirstItems?: boolean }
-  | { step: "error"; message: string }
+  | { step: "processing" }
+  // uploadFailed: the photo never got to the server
+  | { step: "error"; message: string; uploadFailed?: boolean }
   | { step: "limit"; title: string; hint: string };
 
-// Confidence threshold for handwritten tip pre-fill (higher than receipt validation)
-const HANDWRITTEN_TIP_CONFIDENCE_THRESHOLD = 0.8;
-
 // Map rejection reasons to user-friendly error messages
-const REJECTION_MESSAGES: Record<string, { title: string; hint: string }> = {
+const REJECTION_MESSAGES: Record<
+  Extract<ScanFailure, { kind: "rejected" }>["reason"],
+  { title: string; hint: string }
+> = {
   landscape_photo: {
     title: "This doesn't look like a receipt",
     hint: "Try taking a photo of your receipt instead",
@@ -47,7 +59,10 @@ const REJECTION_MESSAGES: Record<string, { title: string; hint: string }> = {
 
 // Scanning has a daily limit. Reaching it is expected, so it gets a calm notice
 // instead of an error.
-const LIMIT_MESSAGES: Record<string, { title: string; hint: string }> = {
+const LIMIT_MESSAGES: Record<
+  Extract<ScanFailure, { kind: "limit" }>["reason"],
+  { title: string; hint: string }
+> = {
   daily_limit: {
     title: "Scanning is done for today",
     hint: "You can still add your items by hand below.",
@@ -66,210 +81,221 @@ export function splitScanError(message: string) {
     : { title: "Something went wrong", hint: message };
 }
 
+const UPLOAD_FAILED_MESSAGE =
+  "The photo didn't upload\n\nCheck your connection and try again.";
+
 const IDLE: ReceiptScanState = { step: "idle" };
+
+/** What the host sees for a scan that failed. */
+function failedState(failure: ScanFailure): ReceiptScanState {
+  switch (failure.kind) {
+    case "limit":
+      return { step: "limit", ...LIMIT_MESSAGES[failure.reason] };
+    case "rejected": {
+      const { title, hint } = REJECTION_MESSAGES[failure.reason];
+      return { step: "error", message: `${title}\n\n${hint}` };
+    }
+    case "unreadable": {
+      const raw = failure.raw ? `\n\nRaw response: ${failure.raw}` : "";
+      return { step: "error", message: `OCR failed: ${failure.error}.${raw}` };
+    }
+    case "refused":
+      return { step: "error", message: failure.message };
+    case "unexpected":
+      return {
+        step: "error",
+        message:
+          "Something went wrong while scanning the receipt. Please try again.",
+      };
+  }
+}
+
+/** What only this page knows: the part of a scan before the server has it. */
+type LocalState =
+  | { step: "uploading" }
+  // Shown until the bill has another scan than it had then
+  | { step: "failed"; state: ReceiptScanState; scanId: string | null };
 
 export interface ReceiptScan {
   state: ReceiptScanState;
+  /** The host's page doesn't know yet if a scan is running or failed. */
+  isLoading: boolean;
   /**
-   * Uploads the photo and saves what the scan finds. Resolves when it's over,
-   * to false if the photo couldn't be uploaded (which shows no message).
+   * Uploads the photo and has the server scan it. From then on, the scan goes
+   * on without this page.
    */
-  start: (file: File) => Promise<boolean>;
+  start: (file: File) => Promise<void>;
   /** Back to the photo buttons, after an error or a limit notice. */
   dismiss: () => void;
 }
 
 /**
- * The host's receipt scan. Used by Session.tsx, which stays mounted across
- * tabs, so leaving the Items tab doesn't lose a running scan or its message.
+ * The host's receipt scan: uploads the photo, then shows how the server's scan
+ * is doing (convex/receiptScans.ts), which also saves what it finds. Used by
+ * Session.tsx, which stays mounted across tabs, so leaving the Items tab doesn't
+ * lose an upload or its message.
  */
 export function useReceiptScan(
   sessionId: Id<"sessions"> | undefined,
   participantId: Id<"participants"> | null,
-  itemCount: number | undefined,
+  isHost: boolean,
 ): ReceiptScan {
-  // By bill, so one bill's scan never shows on another
-  const [states, setStates] = useState<Record<string, ReceiptScanState>>({});
-  const running = useRef(new Set<string>());
-  // For a running scan, which needs the count at the time it's done reading
-  const latestItemCount = useRef(itemCount);
+  const { scan, isLoading } = useCurrentScan(
+    sessionId,
+    isHost ? participantId : null,
+  );
+  const scanId = scan?.scanId ?? null;
+  // By bill, for an upload that is over long after it was started
+  const latestScanIds = useRef<Record<string, string | null>>({});
   useLayoutEffect(() => {
-    latestItemCount.current = itemCount;
-  }, [itemCount]);
+    if (sessionId && !isLoading) latestScanIds.current[sessionId] = scanId;
+  }, [sessionId, isLoading, scanId]);
+
+  // By bill, so one bill's upload never shows on another
+  const [locals, setLocals] = useState<Record<string, LocalState | undefined>>(
+    {},
+  );
+  const uploading = useRef(new Set<string>());
+  // Closed here already, before the server knows
+  const [dismissedScanId, setDismissedScanId] = useState<string | null>(null);
 
   const generateUploadUrl = useMutation(api.receipts.generateUploadUrl);
-  const saveReceiptImage = useMutation(api.receipts.saveReceiptImage);
-  const parseReceipt = useAction(api.actions.parseReceipt.parseReceipt);
-  const addBulk = useMutation(api.items.addBulk);
-  const addBulkFees = useMutation(api.fees.addBulk);
-  const updateTip = useMutation(api.sessions.updateTip);
-  const updateMerchant = useMutation(api.sessions.updateMerchant);
+  const startScan = useMutation(api.receiptScans.start);
+  const dismissScan = useMutation(api.receiptScans.dismiss);
 
-  function setStateOf(id: Id<"sessions">, state: ReceiptScanState) {
-    setStates((prev) => ({ ...prev, [id]: state }));
+  function setLocal(id: Id<"sessions">, local: LocalState | undefined) {
+    setLocals((prev) => ({ ...prev, [id]: local }));
   }
 
-  async function start(file: File): Promise<boolean> {
-    if (!sessionId || !participantId || running.current.has(sessionId)) {
-      return true;
+  function getState(): ReceiptScanState {
+    const local = sessionId && locals[sessionId];
+    if (local?.step === "uploading") return local;
+    if (local?.step === "failed" && local.scanId === scanId) return local.state;
+    if (scan?.status === "running") return { step: "processing" };
+    if (scan?.status === "failed" && scan.scanId !== dismissedScanId) {
+      return failedState(scan.failure);
     }
-    const setState = (state: ReceiptScanState) => setStateOf(sessionId, state);
-    running.current.add(sessionId);
+    return IDLE;
+  }
+  const state = getState();
+
+  async function start(file: File): Promise<void> {
+    if (
+      !sessionId ||
+      !participantId ||
+      state.step === "processing" ||
+      uploading.current.has(sessionId)
+    ) {
+      return;
+    }
+    uploading.current.add(sessionId);
+    setLocal(sessionId, { step: "uploading" });
     try {
-      setState({ step: "uploading" });
-      const storageId = await upload(file, sessionId, participantId);
-      if (!storageId) {
-        setState(IDLE);
-        return false;
-      }
-      setState({ step: "processing" });
-      await scan(storageId, sessionId, participantId, setState);
-      return true;
+      const storageId = await upload(file);
+      // Once this has gone through, the page knows about the scan
+      await startScan({ sessionId, participantId, storageId });
+      setLocal(sessionId, undefined);
+    } catch (error) {
+      reportError(error);
+      setLocal(sessionId, {
+        step: "failed",
+        state: isExpectedError(error)
+          ? { step: "error", message: getErrorMessage(error, "") }
+          : {
+              step: "error",
+              message: UPLOAD_FAILED_MESSAGE,
+              uploadFailed: true,
+            },
+        scanId: latestScanIds.current[sessionId] ?? null,
+      });
     } finally {
-      running.current.delete(sessionId);
+      uploading.current.delete(sessionId);
     }
   }
 
-  async function upload(
-    file: File,
-    sessionId: Id<"sessions">,
-    participantId: Id<"participants">,
-  ): Promise<Id<"_storage"> | null> {
-    try {
-      // Step 1: Get upload URL from Convex
-      const uploadUrl = await generateUploadUrl();
+  async function upload(file: File): Promise<Id<"_storage">> {
+    const uploadUrl = await generateUploadUrl();
+    const result = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+    if (!result.ok) {
+      throw new Error(`Upload failed: ${result.status} ${result.statusText}`);
+    }
+    const { storageId } = await result.json();
+    if (typeof storageId !== "string") {
+      throw new Error("Upload failed: the reply has no storage ID");
+    }
+    return storageId as Id<"_storage">;
+  }
 
-      // Step 2: POST file to the upload URL
-      const result = await fetch(uploadUrl, {
-        method: "POST",
-        headers: { "Content-Type": file.type },
-        body: file,
-      });
-
-      if (!result.ok) {
-        throw new Error(`Upload failed: ${result.statusText}`);
-      }
-
-      const { storageId } = await result.json();
-
-      // Step 3: Save the storage ID to the session
-      await saveReceiptImage({ sessionId, participantId, storageId });
-      return storageId;
-    } catch (error) {
-      reportError(error);
-      return null;
+  function dismiss() {
+    if (!sessionId || !participantId) return;
+    setLocal(sessionId, undefined);
+    // Also when a failed upload's message has taken the place of this one
+    if (scan?.status === "failed") {
+      setDismissedScanId(scan.scanId);
+      dismissScan({ sessionId, participantId, scanId: scan.scanId }).catch(
+        () => {
+          // Reported by useMutation. It's closed on this page either way.
+        },
+      );
     }
   }
 
-  // Reads the uploaded photo and saves its items directly
-  async function scan(
-    storageId: Id<"_storage">,
-    sessionId: Id<"sessions">,
-    participantId: Id<"participants">,
-    setState: (state: ReceiptScanState) => void,
-  ) {
-    try {
-      const result = await parseReceipt({
-        sessionId,
-        participantId,
-        storageId,
-      });
+  return { state, isLoading, start, dismiss };
+}
 
-      if ("error" in result) {
-        // Check for validation rejection (non-receipt)
-        if ("rejection_reason" in result && result.rejection_reason) {
-          const limit = LIMIT_MESSAGES[result.rejection_reason];
-          if (limit) {
-            setState({ step: "limit", ...limit });
-            return;
+/**
+ * The bill's current scan on the server. Null if there is none, for a guest
+ * (pass no participantId), and if it can't be loaded: useQuery would throw then,
+ * for example while the backend is still a version without this query, and take
+ * the whole bill down.
+ */
+function useCurrentScan(
+  sessionId: Id<"sessions"> | undefined,
+  participantId: Id<"participants"> | null,
+): { scan: CurrentScan | null; isLoading: boolean } {
+  const isSkipped = !sessionId || !participantId;
+  const queries = useMemo(
+    (): RequestForQueries =>
+      sessionId && participantId
+        ? {
+            scan: {
+              query: api.receiptScans.current,
+              args: { sessionId, participantId },
+            },
           }
-          const msg =
-            REJECTION_MESSAGES[result.rejection_reason] ||
-            REJECTION_MESSAGES.other;
-          setState({
-            step: "error",
-            message: `${msg.title}\n\n${msg.hint}`,
-          });
-          return;
-        }
-        // Existing parse error handling
-        const rawPreview =
-          "raw" in result && result.raw
-            ? `\n\nRaw response: ${result.raw.slice(0, 500)}`
-            : "";
-        setState({
-          step: "error",
-          message: `OCR failed: ${result.error}.${rawPreview}`,
-        });
-        return;
-      }
+        : {},
+    [sessionId, participantId],
+  );
+  const result: CurrentScan | null | undefined | Error =
+    useQueries(queries).scan;
 
-      // Convert dollars to cents (negative lines become discounts)
-      const normalized = normalizeReceipt(result);
+  const error = result instanceof Error ? result : null;
+  useEffect(() => {
+    if (error) reportError(error, { functionName: "receiptScans:current" });
+  }, [error]);
 
-      setState({
-        step: "processing",
-        savingFirstItems: latestItemCount.current === 0,
-      });
+  const scan = result instanceof Error ? null : (result ?? null);
 
-      await addBulk({
-        sessionId,
-        items: normalized.items,
-        participantId,
-      });
-
-      if (result.merchant) {
-        await updateMerchant({
-          sessionId,
-          participantId,
-          merchant: result.merchant,
-        });
-      }
-
-      // Add fees and discounts from receipt
-      if (normalized.fees.length > 0) {
-        await addBulkFees({
-          sessionId,
-          participantId,
-          fees: normalized.fees,
-        });
-      }
-
-      // Pre-fill tip from handwritten detection (silent - no toast per user decision)
-      if (
-        "handwritten_tip" in result &&
-        result.handwritten_tip?.detected &&
-        result.handwritten_tip.amount !== null &&
-        result.handwritten_tip.confidence >=
-          HANDWRITTEN_TIP_CONFIDENCE_THRESHOLD
-      ) {
-        await updateTip({
-          sessionId,
-          tipType: "manual",
-          tipValue: Math.round(result.handwritten_tip.amount * 100), // convert dollars to cents
-          participantId,
-        });
-      }
-
-      // Reset to idle - items are now visible via real-time query
-      setState({ step: "idle" });
-    } catch (error) {
-      reportError(error);
-      setState({
-        step: "error",
-        message: getErrorMessage(
-          error,
-          "Something went wrong while scanning the receipt. Please try again.",
-        ),
-      });
-    }
-  }
+  // A limit's notice is only about its day
+  const shownUntil = scan?.status === "failed" ? scan.shownUntil : null;
+  const [, renderAgain] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (shownUntil === null) return;
+    const wait = shownUntil - Date.now();
+    if (wait <= 0) return;
+    const timer = setTimeout(renderAgain, wait + 100);
+    return () => clearTimeout(timer);
+  }, [shownUntil]);
 
   return {
-    state: (sessionId && states[sessionId]) || IDLE,
-    start,
-    dismiss: () => {
-      if (sessionId) setStateOf(sessionId, IDLE);
-    },
+    scan:
+      scan && shownUntil !== null && shownUntil <= Date.now()
+        ? { scanId: scan.scanId, status: "dismissed" }
+        : scan,
+    isLoading: !isSkipped && result === undefined,
   };
 }

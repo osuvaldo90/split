@@ -6,6 +6,7 @@ import {
   addPerson,
   chip,
   chooseImage,
+  controlScans,
   controlUploads,
   deleteItem,
   expectFolded,
@@ -25,6 +26,7 @@ import {
   startBill,
   test,
   topRow,
+  UPLOAD_FAILURES,
 } from "./items-top";
 
 test.describe("Folding the top of the Items tab", () => {
@@ -493,19 +495,67 @@ test.describe("Scanning again on a bill with items", () => {
     await expectFolded(host);
   });
 
-  test("E2E-33: a photo that can't be uploaded leaves the buttons ready", async ({
+  test("E2E-33: a photo that can't be uploaded says so, and Try Again brings the buttons back", async ({
     open,
   }) => {
     const host = await open();
+    const scans = await controlScans(host);
     await startBill(host);
     await addItem(host, "Fries");
-    await host.route("**/api/storage/upload**", (route) => route.abort());
+    await item(host, "Fries").click();
+    const claims = host.getByTestId("claimer-chips");
+    await expect(claims).toHaveText("Dana");
+    const receipt = part(host, "receipt");
+    const title = receipt.getByText("The photo didn't upload");
+    const blurry = receipt.getByText("The image is too blurry");
+
+    // After a scan that failed, whose message doesn't come back
+    scans.setAnswer({ error: "Not a receipt", rejection_reason: "blurry" });
     await openReceipt(host);
-    await rescan(host, RECEIPT_FIXTURE);
+    await rescan(host, scans.photo);
+    await expect(blurry).toBeVisible();
+    const picker = host.waitForEvent("filechooser");
+    await host.locator('input[type="file"]').last().dispatchEvent("click");
+    await host.route("**/api/storage/upload**", UPLOAD_FAILURES[0]);
+    await (await picker).setFiles(scans.photo);
+
+    await expect(title).toBeVisible();
+    await expect(blurry).toHaveCount(0);
+    await expect(
+      receipt.getByText("Check your connection and try again."),
+    ).toBeVisible();
+    await expect(receiptButton(host)).toHaveText(/Receipt\s*Didn't upload/);
+    await expect(receiptButton(host)).toHaveAttribute("aria-expanded", "true");
+    await expect(host.locator('p.sr-only[role="status"]')).toHaveText(
+      "The photo didn't upload. Check your connection and try again.",
+    );
+    await expect(claims).toHaveText("Dana");
+    await host.getByRole("button", { name: "Try Again" }).click();
     await expect(chooseImage(host)).toBeEnabled();
     await expect(receiptButton(host)).toHaveAttribute("aria-expanded", "true");
-    await expect(receiptButton(host)).toContainText("Tap to scan");
+    await expect(receiptButton(host)).toContainText("View or rescan");
     await expect(item(host, "Fries")).toBeVisible();
+
+    // Both messages are closed for good
+    await host.reload();
+    await expectFolded(host);
+    await expect(receiptButton(host)).toContainText("View or rescan");
+    expect(scans.count()).toBe(1);
+
+    // A good one, with the usual question
+    await openReceipt(host);
+    await rescan(host, scans.photo);
+    await expect(title).toBeVisible();
+    await host.unroute("**/api/storage/upload**");
+    scans.setAnswer(undefined);
+    await host.getByRole("button", { name: "Try Again" }).click();
+    await rescan(host, scans.photo);
+    await expect(
+      host.getByRole("heading", { name: "Items (3)" }),
+    ).toBeVisible();
+    await expectFolded(host);
+    await expect(item(host, "Fries")).toHaveCount(0);
+    await expect(claims).toHaveCount(0);
   });
 });
 

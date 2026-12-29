@@ -32,6 +32,7 @@ import {
   internalQuery as rawInternalQuery,
   internalMutation as rawInternalMutation,
   internalAction as rawInternalAction,
+  type ActionCtx,
 } from "./_generated/server";
 import { ConvexError } from "convex/values";
 import { internal } from "./_generated/api";
@@ -79,16 +80,6 @@ export function moduleFromStack(stack: string | undefined): string | undefined {
 }
 
 type Handler = (ctx: unknown, ...args: unknown[]) => unknown;
-type ActionCtx = {
-  runMutation: (ref: typeof internal.errors.record, args: object) => unknown;
-  scheduler: {
-    runAfter: (
-      delayMs: number,
-      ref: typeof internal.alerts.send,
-      args: object,
-    ) => unknown;
-  };
-};
 
 function wrapHandler(handler: Handler): Handler {
   return async (ctx, ...args) => {
@@ -102,8 +93,64 @@ function wrapHandler(handler: Handler): Handler {
   };
 }
 
-// Public actions pass clientTriggered so their failures count against the
-// budget callers can use up (see errors.ts), not the backend-only one.
+/**
+ * Record an action's failure (errors:record), or alert directly if recording
+ * fails. Set clientTriggered when a caller could cause it, so it counts against
+ * the budget callers can use up (see errors.ts), not the backend-only one.
+ * Never throws.
+ */
+export async function recordActionError(
+  ctx: ActionCtx,
+  error: unknown,
+  clientTriggered: boolean,
+  functionName?: string, // Taken from the stack if left out
+): Promise<void> {
+  console.error(error);
+  const stack = error instanceof Error ? error.stack : undefined;
+  const source = functionName ?? moduleFromStack(stack);
+  const message = (
+    error instanceof Error ? error.message : String(error)
+  ).slice(0, MAX_ERROR_MESSAGE_LENGTH);
+  try {
+    await ctx.runMutation(internal.errors.record, {
+      source: "backend",
+      functionName: source,
+      message,
+      stack: stack?.slice(0, MAX_ERROR_STACK_LENGTH),
+      clientTriggered,
+    });
+  } catch (recordError) {
+    // Recording itself is broken: alert directly so this isn't silent.
+    console.error("Could not record error:", recordError);
+    try {
+      await ctx.scheduler.runAfter(0, internal.alerts.send, {
+        title: `Error in ${source ?? "an action"} (and recording it failed)`,
+        body: [
+          message,
+          "",
+          `Recording failed with: ${recordError instanceof Error ? recordError.message : String(recordError)}`.slice(
+            0,
+            MAX_ERROR_MESSAGE_LENGTH,
+          ),
+        ].join("\n"),
+        priority: "high",
+      });
+    } catch (alertError) {
+      console.error("Could not send alert either:", alertError);
+    }
+  }
+}
+
+/** What the browser gets for an action's failure that is already recorded. */
+export function reportedActionError(): ConvexError<UnexpectedErrorData> {
+  return new ConvexError({
+    kind: "unexpected",
+    message: "Internal error",
+    reported: true,
+  });
+}
+
+// Public actions pass clientTriggered.
 const wrapActionHandler =
   (clientTriggered: boolean) =>
   (handler: Handler): Handler =>
@@ -112,48 +159,8 @@ const wrapActionHandler =
       return await handler(ctx, ...args);
     } catch (error) {
       if (error instanceof ConvexError) throw error;
-      console.error(error);
-      const stack = error instanceof Error ? error.stack : undefined;
-      try {
-        await (ctx as ActionCtx).runMutation(internal.errors.record, {
-          source: "backend",
-          functionName: moduleFromStack(stack),
-          message: (error instanceof Error
-            ? error.message
-            : String(error)
-          ).slice(0, MAX_ERROR_MESSAGE_LENGTH),
-          stack: stack?.slice(0, MAX_ERROR_STACK_LENGTH),
-          clientTriggered,
-        });
-      } catch (recordError) {
-        // Recording itself is broken: alert directly so this isn't silent.
-        console.error("Could not record error:", recordError);
-        try {
-          await (ctx as ActionCtx).scheduler.runAfter(0, internal.alerts.send, {
-            title: `Error in ${moduleFromStack(stack) ?? "an action"} (and recording it failed)`,
-            body: [
-              (error instanceof Error ? error.message : String(error)).slice(
-                0,
-                MAX_ERROR_MESSAGE_LENGTH,
-              ),
-              "",
-              `Recording failed with: ${recordError instanceof Error ? recordError.message : String(recordError)}`.slice(
-                0,
-                MAX_ERROR_MESSAGE_LENGTH,
-              ),
-            ].join("\n"),
-            priority: "high",
-          });
-        } catch (alertError) {
-          console.error("Could not send alert either:", alertError);
-        }
-      }
-      const data: UnexpectedErrorData = {
-        kind: "unexpected",
-        message: "Internal error",
-        reported: true,
-      };
-      throw new ConvexError(data);
+      await recordActionError(ctx as ActionCtx, error, clientTriggered);
+      throw reportedActionError();
     }
   };
 

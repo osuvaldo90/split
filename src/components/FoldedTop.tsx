@@ -12,7 +12,8 @@ interface FoldedTopProps {
   isHost: boolean;
   hasItems: boolean;
   hasPhoto: boolean;
-  scanStep: ReceiptScanState["step"];
+  // The host's. Always idle for a guest.
+  scan: ReceiptScanState;
   peopleOpen: boolean;
   // Held: open until something in it is finished, so tapping doesn't close it
   peopleHeld: boolean;
@@ -30,7 +31,7 @@ export default function FoldedTop({
   isHost,
   hasItems,
   hasPhoto,
-  scanStep,
+  scan,
   peopleOpen,
   peopleHeld,
   onPeopleTap,
@@ -47,10 +48,10 @@ export default function FoldedTop({
         : people.map((p) => p.name).join(", ");
 
   let receiptDetail = "View photo";
-  if (scanStep === "uploading" || scanStep === "processing") {
+  if (scan.step === "uploading" || scan.step === "processing") {
     receiptDetail = "Reading...";
-  } else if (scanStep === "error") {
-    receiptDetail = "Couldn't read it";
+  } else if (scan.step === "error") {
+    receiptDetail = scan.uploadFailed ? "Didn't upload" : "Couldn't read it";
   } else if (isHost) {
     receiptDetail = hasPhoto ? "View or rescan" : "Tap to scan";
   }

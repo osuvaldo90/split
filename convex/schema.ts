@@ -19,6 +19,37 @@ export const alertPriority = v.union(
 // Whether a row in the fees table adds to the bill or takes off it
 export const feeKind = v.union(v.literal("fee"), v.literal("discount"));
 
+// Why a receipt scan failed. The page turns it into a message.
+export const scanFailure = v.union(
+  // The photo can't be used as a receipt
+  v.object({
+    kind: v.literal("rejected"),
+    reason: v.union(
+      v.literal("landscape_photo"),
+      v.literal("document"),
+      v.literal("blurry"),
+      v.literal("other"),
+      v.literal("unsupported_format"),
+      v.literal("too_large"),
+    ),
+  }),
+  // Scanning is done for the day (see scanLimit.ts): expected, not an error
+  v.object({
+    kind: v.literal("limit"),
+    reason: v.union(v.literal("daily_limit"), v.literal("bill_limit")),
+  }),
+  // The model gave no usable answer
+  v.object({
+    kind: v.literal("unreadable"),
+    error: v.string(),
+    raw: v.string(),
+  }),
+  // What was scanned broke a rule, e.g. a fee over the maximum
+  v.object({ kind: v.literal("refused"), message: v.string() }),
+  // Anything else. Recorded in errorGroups; the host gets a general message.
+  v.object({ kind: v.literal("unexpected") }),
+);
+
 export default defineSchema({
   // Sessions represent a bill-splitting event
   sessions: defineTable({
@@ -78,6 +109,25 @@ export default defineSchema({
     amount: v.number(), // Amount in cents, positive for discounts too
     kind: v.optional(feeKind), // Missing means "fee"
   }).index("by_session", ["sessionId"]), // List fees in a session
+
+  // The bill's current receipt scan (see receiptScans.ts). At most one row per
+  // bill: a new scan deletes the old row and adds its own, so the row's _id
+  // identifies the scan, and _creationTime is when it started. The row stays
+  // after the scan is over.
+  receiptScans: defineTable({
+    sessionId: v.id("sessions"),
+    storageId: v.id("_storage"), // The photo
+    state: v.union(
+      v.object({ status: v.literal("running") }),
+      v.object({ status: v.literal("done") }), // The bill has its items
+      v.object({
+        status: v.literal("failed"),
+        failure: scanFailure,
+        failedAt: v.number(),
+        dismissed: v.boolean(), // The host closed the message
+      }),
+    ),
+  }).index("by_session", ["sessionId"]),
 
   // --- Operational tables (not session-scoped) ---
 
