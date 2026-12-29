@@ -14,7 +14,6 @@ interface ParticipantsListProps {
   sessionId: Id<"sessions">;
   // In the order to show them
   participants: Doc<"participants">[];
-  showHeading: boolean;
   currentParticipantId: Id<"participants"> | null;
   isHost: boolean;
   // Host's "Claim for" mode: the placeholder selected, if any
@@ -23,7 +22,7 @@ interface ParticipantsListProps {
   onHoldChange: (hold: ParticipantsHold) => void;
 }
 
-// "Who's Here": everyone on the bill. The host can also add people by name
+// The people part: everyone on the bill. The host can also add people by name
 // (placeholders until someone takes their spot) and remove anyone but
 // themselves. Tapping someone they added who hasn't joined yet selects them
 // for "Claim for" mode (see Items.tsx). For everyone else, tapping one offers
@@ -31,7 +30,6 @@ interface ParticipantsListProps {
 export default function ParticipantsList({
   sessionId,
   participants,
-  showHeading,
   currentParticipantId,
   isHost,
   claimingForId,
@@ -154,11 +152,6 @@ export default function ParticipantsList({
 
   return (
     <div className="mb-3">
-      {showHeading && (
-        <h2 className="text-lg font-semibold mb-2">
-          Who's Here ({participants.length})
-        </h2>
-      )}
       <div className="flex flex-wrap gap-1.5" data-testid="participants">
         {participants.map((participant) => {
           const isPlaceholder = participant.addedByHost === true;

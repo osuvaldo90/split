@@ -507,6 +507,7 @@ test.describe("Totals and tip", () => {
     const guest = await openPhone(browser);
     try {
       const code = await startBill(host.page);
+      await openPeople(host.page);
       await host.page.click('button:has-text("+ Add person")');
       await host.page.fill('input[aria-label="Person\'s name"]', "Jules");
       await host.page.getByRole("button", { name: "Add", exact: true }).click();

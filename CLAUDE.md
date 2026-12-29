@@ -101,7 +101,7 @@ PR descriptions:
 
 - `pages/Home.tsx` — Create/join sessions, local history via `lib/billHistory.ts`
 - `pages/Session.tsx` — Main bill workspace; loads the bill's live data and shares it with the tabs
-- `components/Items.tsx` — The Items tab. Without items, people and receipt show in full; with items they fold into one row (`components/FoldedTop.tsx`) and open under it. A part never folds over something unfinished: a name being added, a confirmation, or a scan that is running or failed. A rescan asks before replacing items (`components/ReceiptCapture.tsx`)
+- `components/Items.tsx` — The Items tab. People and receipt fold into one row (`components/FoldedTop.tsx`) and open under it. Without items, the host scans the receipt in a card where the items will go (`components/ScanCard.tsx`), so the row has only people. A part never folds over something unfinished: a name being added, a confirmation, or a scan that is running or failed. A rescan asks before replacing items (`components/ReceiptCapture.tsx`)
 - `lib/useReceiptScan.ts` — The host's receipt scan: upload, scan, and saving what it finds. Lives in `Session.tsx` so it survives switching tabs
 - `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
 - `components/Summary.tsx` — The Totals tab: what keeps the bill from being final, your own share, everyone else's, and the whole bill

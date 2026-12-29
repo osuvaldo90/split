@@ -1,18 +1,21 @@
 import { useEffect, type RefObject } from "react";
 
-// Where focus goes when the focused element disappears, by the
+// Where focus goes when the focused element can't keep it, by the
 // data-focus-region it was in: the first of these data-focus-target elements
-// that is there and can take it.
+// that is there and can take it. The scan card comes last: it only holds focus
+// while its buttons are off.
 const TARGETS: Record<string, string[]> = {
   people: ["add-person", "people"],
-  receipt: ["take-photo", "receipt"],
-  viewer: ["view-receipt", "receipt"],
+  receipt: ["take-photo", "receipt", "scan-card"],
+  scan: ["take-photo", "receipt", "scan-card"],
+  viewer: ["view-receipt", "receipt", "scan-card"],
 };
 
 /**
  * Keeps keyboard focus on the screen when the part of `rootRef` it is in folds
- * or closes, instead of dropping it back to the top of the page. Leaves focus
- * alone if it has moved anywhere else in the meantime.
+ * or closes, or when the scan card's buttons go off, instead of dropping it back
+ * to the top of the page. Leaves focus alone if it has moved anywhere else in
+ * the meantime.
  */
 export function useFocusFallback(rootRef: RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -45,9 +48,20 @@ export function useFocusFallback(rootRef: RefObject<HTMLElement | null>) {
     }
 
     const observer = new MutationObserver(() => {
-      if (!last || last.element.isConnected) return;
-      if (document.activeElement !== document.body) return;
-      for (const target of TARGETS[last.region]) {
+      if (!last) return;
+      const { element: lastElement, region } = last;
+      const canKeepFocus =
+        lastElement.isConnected &&
+        !(
+          region === "scan" &&
+          (lastElement.matches(":disabled") ||
+            lastElement.dataset.focusTarget === "scan-card")
+        );
+      if (canKeepFocus) return;
+      // A button that just went off can still count as focused
+      const active = document.activeElement;
+      if (active !== document.body && active !== lastElement) return;
+      for (const target of TARGETS[region]) {
         const element = root.querySelector<HTMLElement>(
           `[data-focus-target="${target}"]:not(:disabled)`,
         );
@@ -61,7 +75,11 @@ export function useFocusFallback(rootRef: RefObject<HTMLElement | null>) {
 
     document.addEventListener("focusin", handleFocusIn);
     document.addEventListener("focusout", handleFocusOut);
-    observer.observe(root, { childList: true, subtree: true });
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["disabled"],
+    });
     return () => {
       document.removeEventListener("focusin", handleFocusIn);
       document.removeEventListener("focusout", handleFocusOut);
