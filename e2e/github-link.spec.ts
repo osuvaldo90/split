@@ -39,7 +39,7 @@ test.describe("GitHub link", () => {
   test.describe("on a short phone", () => {
     test.use({ viewport: { width: 320, height: 568 } });
 
-    test("sits below the past bills and scrolls with them", async ({
+    test("sits at the top, above the title, and scrolls with the page", async ({
       page,
     }) => {
       await page.addInitScript(() => {
@@ -53,17 +53,20 @@ test.describe("GitHub link", () => {
       });
       await page.goto("/");
 
+      const title = page.getByRole("heading", { name: "Split" });
       // Newest first, so PAST01 is the last one listed
       const lastBill = page.getByRole("link", { name: "Bill PAST01" });
       const link = githubLink(page);
       await expect(lastBill).toBeVisible();
-      await expect(link).not.toBeInViewport();
+      await expect(link).toBeInViewport({ ratio: 1 });
 
-      await link.scrollIntoViewIfNeeded();
-      const billBox = (await lastBill.boundingBox())!;
       const linkBox = (await link.boundingBox())!;
-      expect(linkBox.y).toBeGreaterThanOrEqual(billBox.y + billBox.height);
+      const titleBox = (await title.boundingBox())!;
+      expect(linkBox.y + linkBox.height).toBeLessThanOrEqual(titleBox.y);
       expect(linkBox.height).toBeGreaterThanOrEqual(44);
+
+      await lastBill.scrollIntoViewIfNeeded();
+      await expect(link).not.toBeInViewport();
     });
   });
 });
