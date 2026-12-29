@@ -22,7 +22,11 @@ interface ClaimableItemProps {
   isTapTooLate?: () => boolean;
   // Draft mode props - item is local only, not in DB yet
   isDraft?: boolean;
-  onDraftSave?: (name: string, price: number, quantity: number) => void;
+  onDraftSave?: (
+    name: string,
+    price: number,
+    quantity: number,
+  ) => Promise<void>;
   onDraftCancel?: () => void;
   onDraftChange?: (name: string, price: number, quantity: number) => void;
 }
@@ -55,6 +59,11 @@ export default function ClaimableItem({
     (item.price / 100).toFixed(2),
   );
   const [editQuantity, setEditQuantity] = useState(item.quantity);
+
+  // From tapping Save until the server has answered, which can take long with a
+  // bad connection. The ref also stops a second tap before the next render.
+  const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
 
   // Flash animation state for item updates
   const [isFlashing, setIsFlashing] = useState(false);
@@ -134,20 +143,28 @@ export default function ClaimableItem({
   }
 
   async function handleSave() {
+    if (isSavingRef.current) return;
     const priceInCents = Math.round(parseFloat(editPriceInput) * 100) || 0;
 
-    if (isDraft && onDraftSave) {
-      onDraftSave(editName, priceInCents, editQuantity);
-    } else {
-      if (!currentParticipantId) return;
-      await updateItem({
-        itemId: item._id,
-        participantId: currentParticipantId,
-        name: editName,
-        price: priceInCents,
-        quantity: editQuantity,
-      });
-      setIsEditing(false);
+    isSavingRef.current = true;
+    setIsSaving(true);
+    try {
+      if (isDraft && onDraftSave) {
+        await onDraftSave(editName, priceInCents, editQuantity);
+      } else {
+        if (!currentParticipantId) return;
+        await updateItem({
+          itemId: item._id,
+          participantId: currentParticipantId,
+          name: editName,
+          price: priceInCents,
+          quantity: editQuantity,
+        });
+        setIsEditing(false);
+      }
+    } finally {
+      isSavingRef.current = false;
+      setIsSaving(false);
     }
   }
 
@@ -167,7 +184,11 @@ export default function ClaimableItem({
   // Edit mode - stacked layout for consistent behavior on mobile and desktop
   if (isEditing) {
     return (
-      <div className="flex flex-col gap-2 p-3 bg-gray-50 rounded-lg">
+      // Nothing in it can be used while it's being saved
+      <fieldset
+        disabled={isSaving}
+        className="flex flex-col gap-2 min-w-0 p-3 bg-gray-50 rounded-lg"
+      >
         {/* Row 1: Name input (full width) */}
         <input
           type="text"
@@ -222,7 +243,7 @@ export default function ClaimableItem({
           {/* Delete button */}
           <button
             onClick={handleDelete}
-            className="min-h-[44px] min-w-[44px] px-3 py-2 text-red-600 hover:bg-red-50 rounded-md transition-colors flex items-center justify-center"
+            className="min-h-[44px] min-w-[44px] px-3 py-2 text-red-600 hover:bg-red-50 rounded-md transition-colors disabled:opacity-50 flex items-center justify-center"
             aria-label="Delete item"
           >
             <svg
@@ -244,18 +265,18 @@ export default function ClaimableItem({
         <div className="flex gap-2">
           <button
             onClick={handleCancel}
-            className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-gray-600 bg-gray-200 hover:bg-gray-300 rounded-md transition-colors"
+            className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-gray-600 bg-gray-200 hover:bg-gray-300 rounded-md transition-colors disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             onClick={handleSave}
-            className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-white bg-blue-500 hover:bg-blue-600 rounded-md transition-colors"
+            className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-white bg-blue-500 hover:bg-blue-600 rounded-md transition-colors disabled:opacity-50"
           >
-            Save
+            {isSaving ? "Saving..." : "Save"}
           </button>
         </div>
-      </div>
+      </fieldset>
     );
   }
 
