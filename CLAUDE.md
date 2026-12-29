@@ -109,6 +109,7 @@ PR descriptions:
 - `lib/useReceiptScan.ts` — The host's receipt scan: uploads the photo, starts the scan, and turns the server's scan state into what the host sees. Only the upload and its failure are local to the page. Lives in `Session.tsx` so they survive switching tabs
 - `lib/turnstile.ts` — Runs the check in the browser when a photo is picked. Its box (`components/PhotoCheck.tsx`) is in `Session.tsx`, so it survives switching tabs, and usually shows nothing
 - `lib/billToasts.ts` — The pop-ups in `Session.tsx`, on any tab: who joined, and what the host just claimed for the viewer (never what was there when they opened the bill, or came with a spot they took)
+- `components/ConnectionStatus.tsx` — "Reconnecting..." while there is no connection: in place of the line under the bill code, or a strip on pages without that header. It must not cover the code or move the page
 - `lib/useStartAtTop.ts` — Every tab opens at the top (they share one page scroll)
 - `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
 - `components/Summary.tsx` — The Totals tab: what keeps the bill from being final, your own share, everyone else's, and the whole bill

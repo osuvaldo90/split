@@ -14,6 +14,7 @@ import {
 import { getLastUsedName, setLastUsedName } from "../lib/userPreferences";
 import { FOCUS_RING, TEXT_BUTTON, textBoxClasses } from "../lib/styles";
 import BillCodeForm from "../components/BillCodeForm";
+import { ConnectionStrip } from "../components/ConnectionStatus";
 
 // A recent bill's restaurant name, or its code if it has none. A bill saved
 // without a name may have been scanned since, so look it up and save it.
@@ -133,6 +134,10 @@ export default function Home() {
 
   return (
     <div className="flex flex-col items-center min-h-screen p-6">
+      {/* Over the empty space above the GitHub link. Scrolls with the page, so
+          it never covers anything either. */}
+      <ConnectionStrip className="absolute top-0 left-0 right-0" />
+
       {/* Above the content in normal flow, so it never covers anything */}
       <a
         href="https://github.com/osuvaldo90/split"
