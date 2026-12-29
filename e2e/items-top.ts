@@ -29,6 +29,32 @@ export function receiptButton(page: Page) {
   return topRow(page).getByRole("button", { name: /^Receipt\b/ });
 }
 
+/**
+ * Checks that a second line in the folded row is whole, also on a phone with a
+ * wide font. It can't count on the machine having one, so the letters are spaced
+ * out to 104px. The widest line, "Claim for others", is 97px in DejaVu Sans.
+ */
+export async function expectWholeInWideFont(page: Page, text: string) {
+  const line = topRow(page).getByText(text, { exact: true });
+  const { width, isWhole } = await line.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const textWidth = () => range.getBoundingClientRect().width;
+    const missing = 104 - textWidth();
+    if (missing > 0) {
+      el.style.letterSpacing = `${missing / el.textContent!.length}px`;
+    }
+    const result = {
+      width: textWidth(),
+      isWhole: el.scrollWidth <= el.clientWidth,
+    };
+    el.style.letterSpacing = "";
+    return result;
+  });
+  expect(width).toBeGreaterThan(103);
+  expect(isWhole, `"${text}" is whole`).toBe(true);
+}
+
 export function scanCard(page: Page) {
   return page.getByTestId("scan-card");
 }
@@ -276,7 +302,10 @@ export async function controlScans(page: Page) {
   };
 }
 
-/** Cuts the page's connection to the backend, and brings it back. */
+/**
+ * Cuts the page's connection to the backend, and brings it back. Takes over the
+ * page's socket, so a page can't use controlUpdates as well.
+ */
 export async function controlConnection(page: Page) {
   let isCut = false;
   const open = new Set<{ page: WebSocketRoute; server: WebSocketRoute }>();
@@ -304,5 +333,35 @@ export async function controlConnection(page: Page) {
       // The page waits longer after each failed try
       await expect(banner).toHaveCount(0, { timeout: 20_000 });
     },
+  };
+}
+
+/**
+ * Lets a page's live updates be held back, so its screen still shows a spot or a
+ * person that is already gone. Call before opening the bill. Takes over the page's
+ * socket, so a page can't use controlConnection as well.
+ */
+export async function controlUpdates(page: Page) {
+  let holding = false;
+  const held: (() => void)[] = [];
+  await page.routeWebSocket(/\/sync$/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (holding && JSON.parse(String(message)).type === "Transition") {
+        held.push(() => ws.send(message));
+      } else {
+        ws.send(message);
+      }
+    });
+  });
+  return {
+    hold() {
+      holding = true;
+    },
+    release() {
+      holding = false;
+      held.splice(0).forEach((send) => send());
+    },
+    heldCount: () => held.length,
   };
 }

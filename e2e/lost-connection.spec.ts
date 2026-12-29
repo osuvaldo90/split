@@ -1,12 +1,14 @@
 import { expect, type Page } from "@playwright/test";
 import {
   addItem,
+  chip,
   controlConnection,
   controlScans,
   controlUploads,
   expectFolded,
   item,
   join,
+  openPeople,
   openReceipt,
   part,
   receiptButton,
@@ -46,7 +48,7 @@ async function watchForErrors(page: Page) {
 }
 
 test.describe("Scanning with a bad connection", () => {
-  test("E2E-52: a first scan arrives although the connection was lost", async ({
+  test("E2E-64: a first scan arrives although the connection was lost", async ({
     open,
   }) => {
     const host = await open();
@@ -89,7 +91,7 @@ test.describe("Scanning with a bad connection", () => {
     expect(scans.count()).toBe(1);
   });
 
-  test("E2E-53: a rescan arrives although the connection was lost", async ({
+  test("E2E-65: a rescan arrives although the connection was lost", async ({
     open,
   }) => {
     const host = await open();
@@ -101,6 +103,10 @@ test.describe("Scanning with a bad connection", () => {
     await addItem(host, "Fries");
     await item(host, "Fries").click();
     await expect(claims(host)).toHaveText("Dana");
+    await openPeople(host);
+    await chip(host, "Maya").locator("button[aria-pressed]").click();
+    const bar = host.getByTestId("claim-for-banner");
+    await expect(bar).toContainText("Claiming for Maya");
     const errors = await watchForErrors(host);
 
     scans.hold();
@@ -112,16 +118,21 @@ test.describe("Scanning with a bad connection", () => {
     await connection.cut();
     scans.release();
     await expect(heading(guest, 3)).toBeVisible();
+    // A tap on an old item is sent after the reconnect, too late
     await expect(heading(host, 1)).toBeVisible();
+    await item(host, "Fries").click();
     await connection.restore();
     await expect(heading(host, 3)).toBeVisible();
     await expectFolded(host);
     await expect(item(host, "Fries")).toHaveCount(0);
+    await expect(bar).toContainText("Claiming for Maya");
+    await host.waitForTimeout(500); // Long enough for the tap to come through
     await expect(claims(host)).toHaveCount(0);
+    await expect(claims(guest)).toHaveCount(0);
     expect(await errors()).toEqual([]);
   });
 
-  test("E2E-54: a scan's own error arrives, too", async ({ open }) => {
+  test("E2E-66: a scan's own error arrives, too", async ({ open }) => {
     const host = await open();
     const connection = await controlConnection(host);
     const scans = await controlScans(host);
@@ -137,7 +148,7 @@ test.describe("Scanning with a bad connection", () => {
     await expect(blurry(host)).toBeVisible();
   });
 
-  test("E2E-55: a photo that was uploaded while cut off is scanned later", async ({
+  test("E2E-67: a photo that was uploaded while cut off is scanned later", async ({
     open,
   }) => {
     const host = await open();
@@ -163,7 +174,7 @@ test.describe("Scanning with a bad connection", () => {
 });
 
 test.describe("Reloading around a scan", () => {
-  test("E2E-56: a reload during a scan shows it's still running, then its items", async ({
+  test("E2E-68: a reload during a scan shows it's still running, then its items", async ({
     open,
   }) => {
     const host = await open();
@@ -208,7 +219,7 @@ test.describe("Reloading around a scan", () => {
     expect(scans.count()).toBe(1);
   });
 
-  test("E2E-57: a failed scan's message survives a reload until it's closed", async ({
+  test("E2E-69: a failed scan's message survives a reload until it's closed", async ({
     open,
   }) => {
     const host = await open();
@@ -229,23 +240,21 @@ test.describe("Reloading around a scan", () => {
     await host.reload();
     await expect(scanCard(host).getByText(generic)).toBeVisible();
 
-    // In the Receipt part, until Try Again
+    // In the Receipt part, until it's closed there
     await addItem(host, "Fries");
     const receiptPart = part(host, "receipt");
     await expect(receiptPart.getByText(generic)).toBeVisible();
     await expect(receiptButton(host)).toContainText("Couldn't read it");
     await host.reload();
     await expect(receiptPart.getByText(generic)).toBeVisible();
-    await host.getByRole("button", { name: "Try Again" }).click();
-    await expect(
-      host.getByRole("button", { name: "Choose Image" }),
-    ).toBeVisible();
+    await receiptButton(host).click();
+    await expectFolded(host);
     await host.reload();
     await expectFolded(host);
     await expect(receiptButton(host)).toContainText("View or rescan");
   });
 
-  test("E2E-58: a limit's notice is gone when its day is over", async ({
+  test("E2E-70: a limit's notice is gone when its day is over", async ({
     open,
   }) => {
     const host = await open();
@@ -270,7 +279,7 @@ test.describe("Reloading around a scan", () => {
   });
 });
 
-test("E2E-59: a bill works although its scan can't be loaded", async ({
+test("E2E-71: a bill works although its scan can't be loaded", async ({
   open,
 }) => {
   const host = await open();

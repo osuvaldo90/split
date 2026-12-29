@@ -1,12 +1,16 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useOutletContext } from "react-router";
 import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { useFocusFallback } from "../lib/useFocusFallback";
+import { areItemsReplaced, findClaimTarget } from "../lib/claimTarget";
 import { splitScanError, type ReceiptScanState } from "../lib/useReceiptScan";
+import { FOCUS_RING } from "../lib/styles";
 import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture, { type PhotoSource } from "../components/ReceiptCapture";
-import ScanCard from "../components/ScanCard";
+import ScanCard, { ScanText } from "../components/ScanCard";
+import ClaimBar from "../components/ClaimBar";
 import ClaimableItem from "../components/ClaimableItem";
 import ReceiptImageViewer from "../components/ReceiptImageViewer";
 import ParticipantsList, {
@@ -43,17 +47,54 @@ export default function Items() {
 
   const [showReceiptImage, setShowReceiptImage] = useState(false);
 
-  // Host's "Claim for" mode: item taps claim for this person (someone the
-  // host added who hasn't joined yet). It ends by itself when they are
-  // removed or someone takes over their spot, and when leaving this tab.
+  // Host's "Claim for" mode: item taps claim for this person, who may have
+  // joined or not. Whoever takes their spot takes their place here. It ends
+  // with Done, when leaving this tab, and by itself when they are removed or
+  // the last item goes. It carries on when a scan replaces the items.
   const [claimingForId, setClaimingForId] = useState<Id<"participants"> | null>(
     null,
   );
-  const claimingFor = isHost
-    ? (participants?.find(
-        (p) => p._id === claimingForId && p.addedByHost === true,
-      ) ?? null)
-    : null;
+  const [timesEndedByItself, setTimesEndedByItself] = useState(0);
+  const claimTarget =
+    claimingForId &&
+    findClaimTarget(claimingForId, currentParticipantId, participants, items);
+  if (claimTarget === "ended") {
+    setClaimingForId(null);
+    setTimesEndedByItself(timesEndedByItself + 1);
+  } else if (claimTarget && claimTarget._id !== claimingForId) {
+    setClaimingForId(claimTarget._id);
+  }
+  const claimingFor = claimTarget === "ended" ? null : claimTarget;
+  // Who a tap on an item is for. While someone is chosen, never the host.
+  const actingParticipantId = claimingForId
+    ? (claimingFor?._id ?? null)
+    : currentParticipantId;
+
+  // When the mode ends by itself, a tap can already be on its way, meant for
+  // the person it was for. When a scan replaces the items during it, a tap can
+  // be meant for an old item where a new one is now. Taps that start before this
+  // time do nothing.
+  const ignoreTapsBeforeRef = useRef(0);
+  const pressStartRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (timesEndedByItself > 0) {
+      ignoreTapsBeforeRef.current = performance.now() + 1000;
+    }
+  }, [timesEndedByItself]);
+  const previousItemsRef = useRef(items);
+  useLayoutEffect(() => {
+    const previousItems = previousItemsRef.current;
+    previousItemsRef.current = items;
+    if (claimingForId && areItemsReplaced(previousItems, items)) {
+      ignoreTapsBeforeRef.current = performance.now() + 1000;
+    }
+  }, [items, claimingForId]);
+
+  function isTapTooLate() {
+    const start = pressStartRef.current ?? performance.now();
+    pressStartRef.current = null;
+    return start < ignoreTapsBeforeRef.current;
+  }
 
   // Everyone, in the order they are shown
   const people = useMemo(
@@ -87,11 +128,15 @@ export default function Items() {
     (peopleFold === "folded-after-adding" && peopleHold === "adding");
 
   // The host's receipt part, only with items. A scan keeps it open until it
-  // works or its message is dismissed.
+  // works or its message is closed. An error can be closed with the receipt
+  // button, but not a scan that is still going, nor a limit notice, which has a
+  // button of its own.
   const scan = receiptScan.state;
   const [receiptOpen, setReceiptOpen] = useState(false);
-  const isScanHeld = isHost && scan.step !== "idle";
-  const receiptVisible = hasItems && isHost && (receiptOpen || isScanHeld);
+  const canPick = scan.step === "idle" || scan.step === "error";
+  const isScanHeld = isHost && !canPick;
+  const receiptVisible =
+    hasItems && isHost && (receiptOpen || scan.step !== "idle");
 
   // The first items fold everything, also after the bill was emptied
   const [hadItems, setHadItems] = useState(false);
@@ -103,7 +148,6 @@ export default function Items() {
     }
   }
 
-  const canPick = scan.step === "idle" || scan.step === "error";
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -122,6 +166,10 @@ export default function Items() {
   function handleReceiptTap() {
     if (!isHost) {
       setShowReceiptImage(true);
+    } else if (scan.step === "error") {
+      // Closes the part and the error with it, for good
+      receiptScan.dismiss();
+      setReceiptOpen(false);
     } else if (!isScanHeld) {
       setReceiptOpen(!receiptOpen);
       if (!receiptOpen) setPeopleFold("folded");
@@ -131,6 +179,22 @@ export default function Items() {
   function handleClaimingForChange(id: Id<"participants"> | null) {
     setClaimingForId(id);
     if (id) setPeopleFold("folded");
+  }
+
+  // To pick someone else, from anywhere in the list
+  function handleChangePerson() {
+    // Rendered right away, so there is a name to focus
+    flushSync(() => {
+      setPeopleFold("open");
+      setReceiptOpen(false);
+    });
+    const isMotionReduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    window.scrollTo({ top: 0, behavior: isMotionReduced ? "auto" : "smooth" });
+    rootRef.current
+      ?.querySelector<HTMLElement>(`#${PEOPLE_PART_ID} [aria-pressed="true"]`)
+      ?.focus({ preventScroll: true });
   }
 
   function handlePick(source: PhotoSource) {
@@ -148,7 +212,7 @@ export default function Items() {
     receiptScan.start(file);
   }
 
-  // After a scan that didn't work: the capture buttons, ready for another try.
+  // Got it, at the scan limit: the photo buttons again.
   // Not a tap on the receipt button, so a name being typed isn't dropped.
   // Without items, the card brings its own buttons back.
   function handleDismiss() {
@@ -248,6 +312,7 @@ export default function Items() {
               participants={people}
               currentParticipantId={currentParticipantId}
               isHost={isHost}
+              hasItems={hasItems}
               claimingForId={claimingFor?._id ?? null}
               onClaimingForChange={handleClaimingForChange}
               onHoldChange={setPeopleHold}
@@ -265,29 +330,49 @@ export default function Items() {
         >
           {receiptVisible && (
             <div className="mb-3">
-              {/* Capture UI, also while uploading */}
-              {(scan.step === "idle" || scan.step === "uploading") && (
+              {/* Photo buttons, also while uploading, and right under an error
+                  for the next try. ReceiptCapture keeps its place in the tree
+                  through all of these, and with it the replace question. */}
+              {(canPick || scan.step === "uploading") && (
                 <div>
-                  {session.receiptImageId && (
-                    <div className="mb-3">
-                      <p className="text-sm text-gray-600">
-                        Receipt uploaded. Upload a new one to replace existing
-                        items.
-                      </p>
-                      <button
-                        onClick={() => setShowReceiptImage(true)}
-                        data-focus-target="view-receipt"
-                        className="text-sm text-blue-500 underline hover:text-blue-600"
-                      >
-                        View original receipt
-                      </button>
+                  {scan.step === "error" ? (
+                    <div className="mb-3 text-center">
+                      <ScanText {...splitScanError(scan.message)} isError />
                     </div>
+                  ) : (
+                    session.receiptImageId && (
+                      <div className="mb-3">
+                        <p className="text-sm text-gray-600">
+                          Receipt uploaded. Upload a new one to replace existing
+                          items.
+                        </p>
+                        <button
+                          onClick={() => setShowReceiptImage(true)}
+                          data-focus-target="view-receipt"
+                          className="text-sm text-blue-500 underline hover:text-blue-600"
+                        >
+                          View original receipt
+                        </button>
+                      </div>
+                    )
                   )}
                   <ReceiptCapture
                     itemCount={items.length}
                     isUploading={scan.step === "uploading"}
                     onPick={handlePick}
                   />
+                  {scan.step === "error" && session.receiptImageId && (
+                    <div className="mt-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setShowReceiptImage(true)}
+                        data-focus-target="view-receipt"
+                        className={`min-h-[44px] px-4 text-sm text-blue-700 underline rounded-lg hover:text-blue-800 ${FOCUS_RING}`}
+                      >
+                        View original receipt
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -318,56 +403,15 @@ export default function Items() {
                   </button>
                 </div>
               )}
-
-              {/* Error state */}
-              {scan.step === "error" && (
-                <div className="text-center py-6">
-                  <div className="text-red-500 mb-3">
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      className="h-12 w-12 mx-auto"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                      />
-                    </svg>
-                  </div>
-                  {scan.message.includes("\n\n") ? (
-                    <>
-                      <p className="text-red-600 font-medium">
-                        {scan.message.split("\n\n")[0]}
-                      </p>
-                      <p className="text-sm text-gray-600 mt-1">
-                        {scan.message.split("\n\n")[1]}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-red-600 font-medium">
-                        Something went wrong
-                      </p>
-                      <p className="text-sm text-gray-600 mt-1">
-                        {scan.message}
-                      </p>
-                    </>
-                  )}
-                  <button
-                    onClick={handleDismiss}
-                    className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
-                  >
-                    Try Again
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>
+
+        <ClaimBar
+          name={claimingFor?.name ?? null}
+          onChange={handleChangePerson}
+          onDone={() => setClaimingForId(null)}
+        />
 
         {/* Items list */}
         <div className="mb-3">
@@ -379,33 +423,6 @@ export default function Items() {
               {session.merchant ? session.merchant : null}
             </div>
           </div>
-          {/* Claim-for banner, pinned below the sticky header while the
-              item list scrolls */}
-          {claimingFor && (
-            <div className="sticky top-[var(--session-header-height,84px)] z-[5] -mx-4 px-4 pt-1 pb-2 bg-white">
-              <div
-                role="status"
-                data-testid="claim-for-banner"
-                className="flex items-center gap-2 p-3 bg-blue-500 text-white rounded-lg shadow-md"
-              >
-                <p className="flex-1 min-w-0 text-sm">
-                  <span className="block truncate font-semibold">
-                    Claiming for {claimingFor.name}
-                  </span>
-                  <span className="block break-words text-blue-100">
-                    Tap items to claim them for {claimingFor.name}.
-                  </span>
-                </p>
-                <button
-                  onClick={() => setClaimingForId(null)}
-                  data-focus-region="people"
-                  className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors"
-                >
-                  Done
-                </button>
-              </div>
-            </div>
-          )}
           {isEmpty && isHost && (
             <ScanCard
               scan={scan}
@@ -420,7 +437,15 @@ export default function Items() {
               The host can scan the receipt. You can also add items below.
             </p>
           )}
-          <div className="space-y-1">
+          <div
+            className="space-y-1"
+            onPointerDownCapture={() => {
+              pressStartRef.current = performance.now();
+            }}
+            onPointerCancelCapture={() => {
+              pressStartRef.current = null;
+            }}
+          >
             {items?.map((item) => (
               <ClaimableItem
                 key={item._id}
@@ -428,8 +453,9 @@ export default function Items() {
                 claims={(claims ?? []).filter((c) => c.itemId === item._id)}
                 participants={participants ?? []}
                 currentParticipantId={currentParticipantId}
-                isHost={isHost}
-                claimingFor={claimingFor}
+                actingParticipantId={actingParticipantId}
+                claimingForName={claimingFor?.name}
+                isTapTooLate={isTapTooLate}
               />
             ))}
           </div>
@@ -447,7 +473,7 @@ export default function Items() {
               claims={[]}
               participants={participants ?? []}
               currentParticipantId={currentParticipantId}
-              isHost={isHost}
+              actingParticipantId={null}
               isDraft={true}
               onDraftSave={handleDraftSave}
               onDraftCancel={handleDraftCancel}

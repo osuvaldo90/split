@@ -2,6 +2,7 @@ import { convexTest } from "convex-test";
 import { describe, it, expect } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 
 describe("claims authorization", () => {
   describe("claim", () => {
@@ -588,30 +589,276 @@ describe("claiming for someone else", () => {
     expect(claims.map((c) => c.participantId)).toEqual([placeholderId]);
   });
 
-  it("rejects the host claiming for a self-joined participant", async () => {
+  it("allows the host to claim for a self-joined participant", async () => {
     const { t, sessionId, hostParticipantId, guestId, itemId } = await setup();
-    await expect(
-      t.mutation(api.claims.claim, {
-        sessionId,
-        itemId,
-        participantId: guestId,
-        callerParticipantId: hostParticipantId,
-      }),
-    ).rejects.toThrow("Not authorized to claim for this participant");
+    await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId,
+      participantId: guestId,
+      callerParticipantId: hostParticipantId,
+    });
+    const claims = await t.query(api.claims.getByItem, { itemId });
+    expect(claims).toHaveLength(1);
+    expect(claims[0]).toMatchObject({
+      participantId: guestId,
+      claimedBy: hostParticipantId,
+    });
   });
 
-  it("rejects the host claiming for a placeholder that was taken over", async () => {
+  it("allows the host to claim for a placeholder that was taken over", async () => {
     const { t, sessionId, hostParticipantId, placeholderId, itemId } =
       await setup();
     await t.mutation(api.participants.join, { sessionId, name: "Alice" });
-    await expect(
+    await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId,
+      participantId: placeholderId,
+      callerParticipantId: hostParticipantId,
+    });
+    const claims = await t.query(api.claims.getByItem, { itemId });
+    expect(claims).toHaveLength(1);
+    expect(claims[0]).toMatchObject({
+      participantId: placeholderId,
+      claimedBy: hostParticipantId,
+    });
+  });
+
+  it("saves who made a claim only when it's for someone else", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, guestId, itemId } =
+      await setup();
+    for (const [participantId, callerParticipantId] of [
+      [placeholderId, hostParticipantId],
+      [hostParticipantId, hostParticipantId],
+      [guestId, guestId],
+    ]) {
+      await t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId,
+        callerParticipantId,
+      });
+    }
+    const claims = await t.query(api.claims.getByItem, { itemId });
+    expect(claims.map((c) => [c.participantId, c.claimedBy])).toEqual([
+      [placeholderId, hostParticipantId],
+      [hostParticipantId, undefined],
+      [guestId, undefined],
+    ]);
+    expect(claims[1]).not.toHaveProperty("claimedBy");
+  });
+
+  it("leaves a claim that already exists as it was, whoever made it", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, guestId, itemId } =
+      await setup();
+    const claim = (
+      participantId: Id<"participants">,
+      callerParticipantId: Id<"participants">,
+    ) =>
       t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId,
+        callerParticipantId,
+      });
+    const own = await claim(guestId, guestId);
+    const forThem = await claim(placeholderId, hostParticipantId);
+    const before = await t.query(api.claims.getByItem, { itemId });
+
+    expect(await claim(guestId, hostParticipantId)).toEqual(own);
+    expect(await claim(placeholderId, hostParticipantId)).toEqual(forThem);
+    // Alice, once she has joined
+    await t.mutation(api.participants.join, { sessionId, name: "Alice" });
+    expect(await claim(placeholderId, placeholderId)).toEqual(forThem);
+    expect(await t.query(api.claims.getByItem, { itemId })).toEqual(before);
+
+    // Undone and claimed by themselves, it's their own
+    await t.mutation(api.claims.unclaim, {
+      itemId,
+      participantId: placeholderId,
+      callerParticipantId: placeholderId,
+    });
+    await claim(placeholderId, placeholderId);
+    const after = await t.query(api.claims.getByItem, { itemId });
+    expect(after[1].participantId).toEqual(placeholderId);
+    expect(after[1]).not.toHaveProperty("claimedBy");
+  });
+
+  it("keeps who made a claim when a spot is taken", async () => {
+    const { t, sessionId, hostParticipantId, placeholderId, guestId, itemId } =
+      await setup();
+    const saladId = await t.mutation(api.items.add, {
+      sessionId,
+      participantId: hostParticipantId,
+      name: "Salad",
+      price: 900,
+    });
+    for (const id of [itemId, saladId]) {
+      await t.mutation(api.claims.claim, {
+        sessionId,
+        itemId: id,
+        participantId: placeholderId,
+        callerParticipantId: hostParticipantId,
+      });
+    }
+    // The guest has the salad already: their own claim is the one that stays
+    const ownId = await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId: saladId,
+      participantId: guestId,
+      callerParticipantId: guestId,
+    });
+    const [own] = (
+      await t.query(api.claims.getByItem, { itemId: saladId })
+    ).filter((c) => c._id === ownId);
+    const [pizza] = await t.query(api.claims.getByItem, { itemId });
+
+    await t.mutation(api.participants.takeOverPlaceholder, {
+      placeholderId,
+      callerParticipantId: guestId,
+    });
+    expect(await t.query(api.claims.getByItem, { itemId })).toEqual([
+      { ...pizza, participantId: guestId },
+    ]);
+    expect(pizza.claimedBy).toEqual(hostParticipantId);
+    expect(await t.query(api.claims.getByItem, { itemId: saladId })).toEqual([
+      own,
+    ]);
+
+    // Joining as the person keeps the record, and its claims as they are
+    const bobId = await t.mutation(api.participants.addByHost, {
+      sessionId,
+      name: "Bob",
+      hostParticipantId,
+    });
+    await t.mutation(api.claims.claim, {
+      sessionId,
+      itemId,
+      participantId: bobId,
+      callerParticipantId: hostParticipantId,
+    });
+    const before = await t.query(api.claims.getByItem, { itemId });
+    await t.mutation(api.participants.join, {
+      sessionId,
+      name: "Bobby",
+      placeholderId: bobId,
+    });
+    expect(await t.query(api.claims.getByItem, { itemId })).toEqual(before);
+  });
+
+  describe("with the ID of a spot that was just taken", () => {
+    async function setupTaken() {
+      const bill = await setup();
+      await bill.t.mutation(api.participants.takeOverPlaceholder, {
+        placeholderId: bill.placeholderId,
+        callerParticipantId: bill.guestId,
+      });
+      return bill;
+    }
+
+    it("the host claims and unclaims for whoever took it", async () => {
+      const bill = await setupTaken();
+      const { t, sessionId, hostParticipantId, placeholderId, itemId } = bill;
+      const args = {
+        itemId,
+        participantId: placeholderId,
+        callerParticipantId: hostParticipantId,
+      };
+      const id = await t.mutation(api.claims.claim, { ...args, sessionId });
+      const claims = await t.query(api.claims.getByItem, { itemId });
+      expect(claims).toHaveLength(1);
+      expect(claims[0]).toMatchObject({
+        participantId: bill.guestId,
+        claimedBy: hostParticipantId,
+      });
+      // Already claimed: the same claim
+      expect(
+        await t.mutation(api.claims.claim, { ...args, sessionId }),
+      ).toEqual(id);
+
+      await t.mutation(api.claims.unclaim, args);
+      expect(await t.query(api.claims.getByItem, { itemId })).toHaveLength(0);
+    });
+
+    it("nothing happens once whoever took it is removed", async () => {
+      const bill = await setupTaken();
+      const { t, sessionId, hostParticipantId, placeholderId, itemId } = bill;
+      await t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId: hostParticipantId,
+        callerParticipantId: hostParticipantId,
+      });
+      await t.mutation(api.participants.remove, {
+        participantId: bill.guestId,
+        hostParticipantId,
+      });
+      const before = await t.query(api.claims.getByItem, { itemId });
+      const args = {
+        itemId,
+        participantId: placeholderId,
+        callerParticipantId: hostParticipantId,
+      };
+      await expect(
+        t.mutation(api.claims.claim, { ...args, sessionId }),
+      ).rejects.toThrow("Not authorized to claim items in this session");
+      await t.mutation(api.claims.unclaim, args);
+      expect(await t.query(api.claims.getByItem, { itemId })).toEqual(before);
+    });
+
+    it("never falls back to the host, even if the host took it", async () => {
+      const { t, sessionId, hostParticipantId, placeholderId, itemId } =
+        await setup();
+      await t.mutation(api.claims.claim, {
         sessionId,
         itemId,
         participantId: placeholderId,
         callerParticipantId: hostParticipantId,
-      }),
-    ).rejects.toThrow("Not authorized to claim for this participant");
+      });
+      await t.mutation(api.participants.takeOverPlaceholder, {
+        placeholderId,
+        callerParticipantId: hostParticipantId,
+      });
+      const before = await t.query(api.claims.getByItem, { itemId });
+      expect(before).toHaveLength(1);
+      const args = {
+        itemId,
+        participantId: placeholderId,
+        callerParticipantId: hostParticipantId,
+      };
+      await expect(
+        t.mutation(api.claims.claim, { ...args, sessionId }),
+      ).rejects.toThrow("Not authorized to claim items in this session");
+      await t.mutation(api.claims.unclaim, args);
+      expect(await t.query(api.claims.getByItem, { itemId })).toEqual(before);
+    });
+
+    it("rejects guests and another bill's host", async () => {
+      const { t, sessionId, placeholderId, guestId, itemId } =
+        await setupTaken();
+      const other = await t.mutation(api.sessions.create, {
+        hostName: "Other",
+      });
+      await t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId: guestId,
+        callerParticipantId: guestId,
+      });
+      for (const callerParticipantId of [guestId, other.hostParticipantId]) {
+        const args = {
+          itemId,
+          participantId: placeholderId,
+          callerParticipantId,
+        };
+        await expect(
+          t.mutation(api.claims.claim, { ...args, sessionId }),
+        ).rejects.toThrow("Not authorized to claim items in this session");
+        await expect(t.mutation(api.claims.unclaim, args)).rejects.toThrow(
+          "Not authorized to unclaim for this participant",
+        );
+      }
+      expect(await t.query(api.claims.getByItem, { itemId })).toHaveLength(1);
+    });
   });
 
   it("rejects a guest claiming for someone else, even a placeholder", async () => {

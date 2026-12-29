@@ -125,7 +125,10 @@ export interface ReceiptScan {
    * on without this page.
    */
   start: (file: File) => Promise<void>;
-  /** Back to the photo buttons, after an error or a limit notice. */
+  /**
+   * Closes an error or a limit notice for good, also in the host's other tabs.
+   * With an upload's error, also an older scan's that it took the place of.
+   */
   dismiss: () => void;
 }
 

@@ -333,6 +333,32 @@ describe("a scan saves what it finds", () => {
     expect(await current(t, bill)).toMatchObject({ status: "done" });
   });
 
+  it("refuses the host's late claim for someone on a replaced item", async () => {
+    const t = convexTest(schema);
+    const bill = await newFullBill(t);
+    const oldItem = (await contents(t, bill)).items[0];
+    const forMaya = {
+      participantId: await t.mutation(api.participants.join, {
+        sessionId: bill.sessionId,
+        name: "Maya",
+      }),
+      callerParticipantId: bill.participantId,
+      itemId: oldItem._id,
+    };
+    await start(t, bill);
+    await settle(t);
+    expect(await names(t, bill)).toEqual(["Tea", "Cake"]);
+
+    // A string is a deliberate refusal, which doesn't alert
+    expect(
+      await errorData(
+        t.mutation(api.claims.claim, { sessionId: bill.sessionId, ...forMaya }),
+      ),
+    ).toBe("Item not found");
+    await t.mutation(api.claims.unclaim, forMaya);
+    expect((await contents(t, bill)).claims).toEqual([]);
+  });
+
   it("keeps one row per bill, however many scans", async () => {
     const t = convexTest(schema);
     const bill = await newBill(t);

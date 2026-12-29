@@ -1,5 +1,25 @@
 import { query, mutation } from "./functions";
 import { ConvexError, v } from "convex/values";
+import type { QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+
+// Who the host means by this ID: that person, or whoever took their spot since.
+// The host's page can still have the old ID when they tap.
+async function findPersonForHost(
+  ctx: QueryCtx,
+  host: Doc<"participants">,
+  participantId: Id<"participants">,
+) {
+  const participant = await ctx.db.get(participantId);
+  if (participant) return participant;
+  const people = await ctx.db
+    .query("participants")
+    .withIndex("by_session", (q) => q.eq("sessionId", host.sessionId))
+    .collect();
+  const taker = people.find((p) => p.tookSpotIds?.includes(participantId));
+  // Never the host's own share: the tap was for someone else
+  return taker && taker._id !== host._id ? taker : null;
+}
 
 // List all claims in a session (with item and participant details)
 export const listBySession = query({
@@ -36,8 +56,7 @@ export const getByParticipant = query({
   },
 });
 
-// Claim an item, for yourself or (host only) for a person the host added
-// who hasn't joined yet
+// Claim an item, for yourself or (host only) for anyone else on the bill
 export const claim = mutation({
   args: {
     sessionId: v.id("sessions"),
@@ -47,8 +66,10 @@ export const claim = mutation({
   },
   handler: async (ctx, args) => {
     // Verify participant and caller exist and belong to this session
-    const participant = await ctx.db.get(args.participantId);
     const caller = await ctx.db.get(args.callerParticipantId);
+    const participant = caller?.isHost
+      ? await findPersonForHost(ctx, caller, args.participantId)
+      : await ctx.db.get(args.participantId);
     if (
       !participant ||
       participant.sessionId !== args.sessionId ||
@@ -58,11 +79,9 @@ export const claim = mutation({
       throw new ConvexError("Not authorized to claim items in this session");
     }
 
-    // Claiming for someone else: only the host, only for a placeholder
-    if (
-      caller._id !== participant._id &&
-      !(caller.isHost && participant.addedByHost === true)
-    ) {
+    // Claiming for someone else: only the host
+    const isForSomeoneElse = caller._id !== participant._id;
+    if (isForSomeoneElse && !caller.isHost) {
       throw new ConvexError("Not authorized to claim for this participant");
     }
 
@@ -76,17 +95,18 @@ export const claim = mutation({
     const existing = await ctx.db
       .query("claims")
       .withIndex("by_item", (q) => q.eq("itemId", args.itemId))
-      .filter((q) => q.eq(q.field("participantId"), args.participantId))
+      .filter((q) => q.eq(q.field("participantId"), participant._id))
       .first();
 
     if (existing) {
-      return existing._id; // Already claimed, idempotent
+      return existing._id; // Already claimed: stays as it is, whoever made it
     }
 
     return await ctx.db.insert("claims", {
       sessionId: args.sessionId,
       itemId: args.itemId,
-      participantId: args.participantId,
+      participantId: participant._id,
+      ...(isForSomeoneElse && { claimedBy: caller._id }),
     });
   },
 });
@@ -120,10 +140,15 @@ export const unclaim = mutation({
       throw new ConvexError("Not authorized to unclaim for this participant");
     }
 
+    const participant = isHost
+      ? await findPersonForHost(ctx, callerParticipant, args.participantId)
+      : callerParticipant;
+    if (!participant) return; // Removed, and their claims with them
+
     const claim = await ctx.db
       .query("claims")
       .withIndex("by_item", (q) => q.eq("itemId", args.itemId))
-      .filter((q) => q.eq(q.field("participantId"), args.participantId))
+      .filter((q) => q.eq(q.field("participantId"), participant._id))
       .first();
 
     if (claim) {
@@ -132,7 +157,9 @@ export const unclaim = mutation({
   },
 });
 
-// Unclaim an item as host (can remove anyone's claim)
+// Unclaim an item as host (can remove anyone's claim). Only pages opened before
+// the host could claim for everyone still call this: it can go in a later
+// cleanup, with its tests.
 export const unclaimByHost = mutation({
   args: {
     itemId: v.id("items"),

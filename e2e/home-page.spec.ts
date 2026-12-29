@@ -1,8 +1,7 @@
 import { test, expect, type Browser, type Page } from "@playwright/test";
-import { expectPeople } from "./items-top";
+import { controlUpdates, expectPeople } from "./items-top";
 import {
   codeBox,
-  controlUpdates,
   goToBillButton,
   goToBillByCode,
   openCodeStep,

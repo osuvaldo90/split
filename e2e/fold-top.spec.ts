@@ -12,6 +12,7 @@ import {
   expectFolded,
   expectGuestLine,
   expectScanCard,
+  expectWholeInWideFont,
   item,
   join,
   nameInput,
@@ -50,7 +51,11 @@ test.describe("Folding the top of the Items tab", () => {
 
     await expectFolded(guest);
     await expectFolded(host);
+    await expect(peopleButton(host)).toHaveText(/2 people\s*Claim for others/);
+    await openPeople(host);
     await expect(peopleButton(host)).toHaveText(/2 people\s*Dana, Maya/);
+    await peopleButton(host).click();
+    await expectFolded(host);
     await expect(receiptButton(host)).toHaveText(/Receipt\s*Tap to scan/);
     await expect(receiptButton(host)).toHaveAttribute("aria-expanded", "false");
 
@@ -391,7 +396,7 @@ test.describe("Scanning again on a bill with items", () => {
     expect(await photoUrl()).not.toBe(before);
   });
 
-  test("E2E-31: a scan stays in view until it works or its message is dismissed", async ({
+  test("E2E-31: a scan stays in view until it works or its error is closed", async ({
     open,
   }) => {
     const host = await open();
@@ -410,7 +415,7 @@ test.describe("Scanning again on a bill with items", () => {
     await rescan(host, UNSUPPORTED_PHOTO);
 
     // Uploading: neither button nor another tab gets rid of it
-    const expectHeld = async (detail: string) => {
+    const expectInView = async (detail: string) => {
       await expect(receiptButton(host)).toHaveText(
         new RegExp(`Receipt\\s*${detail}`),
       );
@@ -418,11 +423,14 @@ test.describe("Scanning again on a bill with items", () => {
         "aria-expanded",
         "true",
       );
+      await expect(part(host, "receipt")).toBeVisible();
+    };
+    const expectHeld = async (detail: string) => {
+      await expectInView(detail);
       await expect(receiptButton(host)).toHaveAttribute(
         "aria-disabled",
         "true",
       );
-      await expect(part(host, "receipt")).toBeVisible();
     };
     await expectHeld("Reading\\.\\.\\.");
     await receiptButton(host).click({ force: true });
@@ -437,22 +445,27 @@ test.describe("Scanning again on a bill with items", () => {
       "This image format isn't supported",
     );
     await expect(message).toBeVisible();
-    await expectHeld("Couldn't read it");
+    await expectInView("Couldn't read it");
     await openPeople(host);
     await expect(message).toBeVisible();
     await host.getByRole("link", { name: "Totals" }).click();
     await expect(host).toHaveURL(/summary$/);
     await host.getByRole("link", { name: "Items" }).click();
     await expect(message).toBeVisible();
-    await expectHeld("Couldn't read it");
+    await expectInView("Couldn't read it");
     await expect(item(host, "Fries")).toBeVisible();
     // The guest only has the new photo to view
     await expectFolded(guest);
     await expect(receiptButton(guest)).toContainText("View photo");
 
-    // Try Again: the buttons, with People folded, and the question once more
+    // The receipt button closes it, and leaves People alone
     await openPeople(host);
-    await host.getByRole("button", { name: "Try Again" }).click();
+    await expect(receiptButton(host)).not.toHaveAttribute("aria-disabled");
+    await receiptButton(host).click();
+    await expect(message).toHaveCount(0);
+    await expect(part(host, "receipt")).toBeHidden();
+    await expect(peopleButton(host)).toHaveAttribute("aria-expanded", "true");
+    await openReceipt(host);
     await expect(message).toHaveCount(0);
     await expect(part(host, "people")).toBeHidden();
     await rescan(host, RECEIPT_FIXTURE);
@@ -495,7 +508,7 @@ test.describe("Scanning again on a bill with items", () => {
     await expectFolded(host);
   });
 
-  test("E2E-33: a photo that can't be uploaded says so, and Try Again brings the buttons back", async ({
+  test("E2E-33: a photo that can't be uploaded says so, until it's closed or the next one works", async ({
     open,
   }) => {
     const host = await open();
@@ -530,10 +543,13 @@ test.describe("Scanning again on a bill with items", () => {
       "The photo didn't upload. Check your connection and try again.",
     );
     await expect(claims).toHaveText("Dana");
-    await host.getByRole("button", { name: "Try Again" }).click();
-    await expect(chooseImage(host)).toBeEnabled();
-    await expect(receiptButton(host)).toHaveAttribute("aria-expanded", "true");
+    await receiptButton(host).click();
+    await expectFolded(host);
     await expect(receiptButton(host)).toContainText("View or rescan");
+    await openReceipt(host);
+    await expect(chooseImage(host)).toBeEnabled();
+    await expect(title).toHaveCount(0);
+    await expect(blurry).toHaveCount(0);
     await expect(item(host, "Fries")).toBeVisible();
 
     // Both messages are closed for good
@@ -548,7 +564,6 @@ test.describe("Scanning again on a bill with items", () => {
     await expect(title).toBeVisible();
     await host.unroute("**/api/storage/upload**");
     scans.setAnswer(undefined);
-    await host.getByRole("button", { name: "Try Again" }).click();
     await rescan(host, scans.photo);
     await expect(
       host.getByRole("heading", { name: "Items (3)" }),
@@ -598,18 +613,19 @@ test.describe("The folded row's buttons", () => {
     );
     expect(people!.width).toBeCloseTo(receipt!.width, 0);
 
-    // On a 360px phone the second lines are whole too
+    // The second lines are whole too
     await addPerson(host, "Jules");
     await openReceipt(host);
     await rescan(host, RECEIPT_FIXTURE);
     await expect(receiptButton(host)).toContainText("View or rescan");
-    await host.setViewportSize({ width: 360, height: 640 });
-    for (const text of ["1 not joined yet", "View or rescan"]) {
-      expect(
-        await topRow(host)
-          .getByText(text)
-          .evaluate((el) => el.scrollWidth <= el.clientWidth),
-      ).toBe(true);
+    for (const width of [320, 360, 390]) {
+      await host.setViewportSize({ width, height: 640 });
+      await expectWholeInWideFont(host, "Claim for others");
+      await expectWholeInWideFont(host, "View or rescan");
+      await openPeople(host);
+      await expectWholeInWideFont(host, "1 not joined yet");
+      await peopleButton(host).click();
+      await expectFolded(host);
     }
   });
 
@@ -661,10 +677,12 @@ test.describe("The folded row's buttons", () => {
     await expect(chip(guest, "Jules")).toHaveCount(0);
     await expect(peopleButton(guest)).toBeFocused();
 
-    // Try Again
+    // Closing an error
     await receiptButton(host).press("Enter");
     await rescan(host, UNSUPPORTED_PHOTO);
-    await host.getByRole("button", { name: "Try Again" }).press("Enter");
-    await expect(takePhoto).toBeFocused();
+    await expect(receiptButton(host)).toContainText("Couldn't read it");
+    await receiptButton(host).press("Enter");
+    await expectFolded(host);
+    await expect(receiptButton(host)).toBeFocused();
   });
 });
