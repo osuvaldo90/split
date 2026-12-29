@@ -81,24 +81,31 @@ test.describe("Long participant names", () => {
       expect(await isTruncated(hostChipName)).toBe(false);
       await expect(whosHere.getByText("(host)")).toBeVisible();
 
-      // Claimer chips: long name truncated, × button still visible
+      // Claimer chips: long name truncated, and no × to take it off
       const claimerChip = hostItem.getByTitle(LONG_NAME);
       await expect(claimerChip).toBeVisible();
       expect(await isTruncated(claimerChip)).toBe(true);
       expect(await isTruncated(hostItem.getByTitle(NORMAL_LONG_NAME))).toBe(
         false,
       );
-      const removeButton = hostItem.getByRole("button", {
-        name: `Remove ${LONG_NAME}'s claim`,
-      });
-      await expect(removeButton).toBeInViewport({ ratio: 1 });
+      await expect(hostItem.getByRole("button")).toHaveCount(1);
+      await expect(
+        hostItem.getByRole("button", { name: "Edit item" }),
+      ).toBeInViewport({ ratio: 1 });
 
       await expectNoHorizontalScroll(hostPage);
       await expectNoHorizontalScroll(guestPage);
 
-      // The × still works
-      await removeButton.click();
+      // The host takes the claim off by claiming for them and tapping the item
+      await whosHere
+        .getByRole("button", { name: `Claim items for ${LONG_NAME}` })
+        .click();
+      await expect(hostPage.getByTestId("claim-for-banner")).toBeVisible();
+      await expectNoHorizontalScroll(hostPage);
+      await hostItem.click();
       await expect(hostItem.getByTitle(LONG_NAME)).toHaveCount(0);
+      await expect(hostItem.getByTitle(NORMAL_LONG_NAME)).toBeVisible();
+      await expectNoHorizontalScroll(hostPage);
     } finally {
       await hostContext.close();
       await guestContext.close();

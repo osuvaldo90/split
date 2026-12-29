@@ -403,8 +403,11 @@ describe("participants.takeOverPlaceholder", () => {
     });
 
     expect(await t.run((ctx) => ctx.db.get(jonId))).toBeNull();
-    // Name, isHost and joinedAt unchanged
-    expect(await t.run((ctx) => ctx.db.get(johnId))).toEqual(before);
+    // Name, isHost and joinedAt unchanged; the spot is linked to them
+    expect(await t.run((ctx) => ctx.db.get(johnId))).toEqual({
+      ...before,
+      tookSpotIds: [jonId],
+    });
     const claims = await t.query(api.claims.listBySession, { sessionId });
     expect(claims).toHaveLength(1);
     expect(claims[0].itemId).toEqual(pizzaId);
@@ -414,6 +417,27 @@ describe("participants.takeOverPlaceholder", () => {
     expect(totals.participants.map((p) => [p.name, p.subtotal])).toEqual([
       ["Host", 0],
       ["John", 1500],
+    ]);
+  });
+
+  it("links every spot someone takes to them", async () => {
+    const bill = await setupWithJohn();
+    const { t, sessionId, hostParticipantId, jonId, johnId } = bill;
+    const jackId = await t.mutation(api.participants.addByHost, {
+      sessionId,
+      name: "Jack",
+      hostParticipantId,
+    });
+    for (const placeholderId of [jonId, jackId]) {
+      await t.mutation(api.participants.takeOverPlaceholder, {
+        placeholderId,
+        callerParticipantId: johnId,
+      });
+    }
+    const people = await t.query(api.participants.listBySession, { sessionId });
+    expect(people.map((p) => [p._id, p.tookSpotIds])).toEqual([
+      [hostParticipantId, undefined],
+      [johnId, [jonId, jackId]],
     ]);
   });
 

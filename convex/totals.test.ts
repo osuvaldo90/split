@@ -354,3 +354,85 @@ describe("who is on the bill", () => {
     ]);
   });
 });
+
+describe("getTotals: who claimed an item for someone", () => {
+  it("names the maker by their current name, and changes no amounts", async () => {
+    const t = convexTest(schema);
+    const { sessionId, hostParticipantId } = await t.mutation(
+      api.sessions.create,
+      { hostName: "Dana" },
+    );
+    const join = (name: string) =>
+      t.mutation(api.participants.join, { sessionId, name });
+    const mayaId = await join("Maya");
+    const goneId = await join("Gone");
+    const add = (name: string) =>
+      t.mutation(api.items.add, {
+        sessionId,
+        participantId: hostParticipantId,
+        name,
+        price: 1001,
+      });
+    const [salad, soup, fries, tea] = [
+      await add("Salad"),
+      await add("Soup"),
+      await add("Fries"),
+      await add("Tea"),
+    ];
+    const seed = (
+      itemId: typeof salad,
+      participantId: typeof mayaId,
+      claimedBy?: typeof mayaId,
+    ) =>
+      t.run((ctx) =>
+        ctx.db.insert("claims", {
+          sessionId,
+          itemId,
+          participantId,
+          claimedBy,
+        }),
+      );
+    await seed(salad, mayaId, hostParticipantId);
+    await seed(salad, hostParticipantId);
+    await seed(soup, mayaId);
+    await seed(fries, mayaId, goneId);
+    // The host took over a spot they had claimed this for
+    await seed(tea, hostParticipantId, hostParticipantId);
+    await t.mutation(api.participants.remove, {
+      participantId: goneId,
+      hostParticipantId,
+    });
+    await t.mutation(api.participants.updateName, {
+      participantId: hostParticipantId,
+      name: "Dana B",
+      callerParticipantId: hostParticipantId,
+    });
+
+    const totals = await t.query(api.participants.getTotals, { sessionId });
+    expect(
+      totals.participants.map((p) => [
+        p.name,
+        p.subtotal,
+        p.claimedItems.map((i) => [i.itemName, i.sharedWith, i.claimedBy]),
+      ]),
+    ).toEqual([
+      [
+        "Dana B",
+        1501,
+        [
+          ["Salad", ["Maya"], undefined],
+          ["Tea", [], undefined],
+        ],
+      ],
+      [
+        "Maya",
+        2503,
+        [
+          ["Salad", ["Dana B"], "Dana B"],
+          ["Soup", [], undefined],
+          ["Fries", [], undefined],
+        ],
+      ],
+    ]);
+  });
+});

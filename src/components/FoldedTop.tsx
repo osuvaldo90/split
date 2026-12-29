@@ -39,6 +39,9 @@ export default function FoldedTop({
   onReceiptTap,
 }: FoldedTopProps) {
   const notJoined = people.filter((p) => p.addedByHost === true).length;
+  // Folded, the host's box says what it's for once there is something to claim
+  // and someone to claim it for
+  const offersClaiming = isHost && hasItems && people.length > 1 && !peopleOpen;
   const peopleDetail =
     notJoined > 0
       ? `${notJoined} not joined yet`
@@ -70,7 +73,8 @@ export default function FoldedTop({
         <Icon d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
         <Lines
           title={people.length === 1 ? "1 person" : `${people.length} people`}
-          detail={peopleDetail}
+          detail={offersClaiming ? "Claim for others" : peopleDetail}
+          isDetailBlue={offersClaiming}
         />
         <Arrow open={peopleOpen} />
       </button>
@@ -106,13 +110,25 @@ function buttonClass(open: boolean) {
   }`;
 }
 
-function Lines({ title, detail }: { title: string; detail: string }) {
+function Lines({
+  title,
+  detail,
+  isDetailBlue = false,
+}: {
+  title: string;
+  detail: string;
+  isDetailBlue?: boolean;
+}) {
   return (
     <span className="flex-1 min-w-0">
       <span className="block whitespace-nowrap text-sm leading-[18px] font-medium">
         {title}
       </span>{" "}
-      <span className="block truncate text-xs">{detail}</span>
+      <span
+        className={`block truncate text-xs ${isDetailBlue ? "font-semibold text-blue-700" : ""}`}
+      >
+        {detail}
+      </span>
     </span>
   );
 }

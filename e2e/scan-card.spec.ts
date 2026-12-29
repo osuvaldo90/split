@@ -484,15 +484,13 @@ test.describe("The scan card on a bill without items", () => {
     await expect(peopleButton(host)).toHaveText(/3 people\s*2 not joined yet/);
     await expectReady(host);
 
-    // Claiming for someone folds the people part, like on a bill with items
-    await chip(host, "Priya")
-      .getByRole("button", { name: /not joined/ })
-      .click();
-    const banner = host.getByTestId("claim-for-banner");
-    await expect(banner).toContainText("Claiming for Priya");
-    await expect(part(host, "people")).toBeHidden();
-    expect((await box(banner)).y).toBeLessThan((await box(scanCard(host))).y);
-    await banner.getByRole("button", { name: "Done" }).click();
+    // Nothing to claim yet: the only button on a name removes it
+    await expect(chip(host, "Priya").getByRole("button")).toHaveCount(1);
+    await expect(
+      chip(host, "Priya").getByRole("button", { name: /not joined/ }),
+    ).toHaveCount(0);
+    await expect(part(host, "people")).not.toContainText("claim");
+    await peopleButton(host).click();
 
     // Items arrive while a name is typed
     scans.hold();
@@ -511,6 +509,18 @@ test.describe("The scan card on a bill without items", () => {
     await expect(part(host, "receipt")).toBeHidden();
     await part(host, "people").getByRole("button", { name: "Done" }).click();
     await expectFolded(host);
+
+    // Now there is something to claim: tapping a name folds the people part
+    await openPeople(host);
+    await chip(host, "Priya")
+      .getByRole("button", { name: /not joined/ })
+      .click();
+    const banner = host.getByTestId("claim-for-banner");
+    await expect(banner).toContainText("Claiming for Priya");
+    await expect(part(host, "people")).toBeHidden();
+    const heading = host.getByRole("heading", { name: "Items (3)" });
+    expect((await box(banner)).y).toBeLessThan((await box(heading)).y);
+    await banner.getByRole("button", { name: "Done" }).click();
 
     // The name survives the last items going, too
     await openPeople(host);

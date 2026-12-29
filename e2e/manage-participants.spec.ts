@@ -1,5 +1,10 @@
 import { test, expect, type Browser, type Page } from "@playwright/test";
-import { expectPeople, openPeople, peopleButton } from "./items-top";
+import {
+  controlUpdates,
+  expectPeople,
+  openPeople,
+  peopleButton,
+} from "./items-top";
 
 async function createBill(browser: Browser) {
   const context = await browser.newContext();
@@ -218,13 +223,16 @@ test.describe("Host manages participants", () => {
       await expect(guestPizza.getByTestId("claimer-chips")).toHaveText("Alice");
       await expect(guestPizza).toHaveClass(/bg-blue-50/);
 
-      // Her taking over the spot ends the host's Claim-for mode
-      await expect(banner).toHaveCount(0);
+      // The host's Claim-for mode carries on for her
       await openPeople(host.page);
-      await expect(chip(host.page, "Alice")).toBeVisible();
-      await expect(
-        chip(host.page, "Alice").locator("button[aria-pressed]"),
-      ).toHaveCount(0);
+      await expect(chip(host.page, "Alice")).not.toContainText(
+        "not joined yet",
+      );
+      await expect(banner).toBeVisible();
+      await expect(aliceToggle).toHaveAttribute("aria-pressed", "true");
+      await expect(salad).toContainText("Tap to claim for Alice");
+      await salad.click();
+      await expect(salad.getByTestId("claimer-chips")).toHaveText("Alice");
     } finally {
       await host.context.close();
       await guestContext.close();
@@ -343,32 +351,6 @@ test.describe("Taking a spot the host added under another spelling", () => {
 
   function joinToast(page: Page) {
     return page.locator(".fixed").filter({ hasText: "joined" });
-  }
-
-  // Lets a page's live updates be held back, so its screen still offers a spot
-  // that is already gone. Call before opening the bill.
-  async function controlUpdates(page: Page) {
-    let holding = false;
-    const held: (() => void)[] = [];
-    await page.routeWebSocket(/\/sync$/, (ws) => {
-      const server = ws.connectToServer();
-      server.onMessage((message) => {
-        if (holding && JSON.parse(String(message)).type === "Transition") {
-          held.push(() => ws.send(message));
-        } else {
-          ws.send(message);
-        }
-      });
-    });
-    return {
-      hold() {
-        holding = true;
-      },
-      release() {
-        holding = false;
-        held.splice(0).forEach((send) => send());
-      },
-    };
   }
 
   test("guest picks their spot on the bill link and keeps their spelling", async ({
@@ -721,10 +703,16 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await expect(salad.getByTestId("claimer-chips")).toHaveText("John");
       await expect(guestPage).toHaveURL(`/bill/${host.code}/items`);
 
-      // The host's Claim-for mode ended, with no "joined" toast
+      // The host's Claim-for mode carries on for John, with no "joined" toast
       await expect(peopleButton(host.page)).toContainText("2 people");
-      await expect(banner).toHaveCount(0);
+      await expect(banner).toContainText("Claiming for John");
       await expect(joinToast(host.page)).toHaveCount(0);
+      const hostSalad = item(host.page, "Salad");
+      await expect(hostSalad.getByTestId("claimer-chips")).toHaveText("John");
+      await hostSalad.click();
+      await expect(hostSalad).toContainText("Tap to claim for John");
+      await hostSalad.click();
+      await expect(hostSalad.getByTestId("claimer-chips")).toHaveText("John");
 
       // One share each on the Totals tab: both items in full
       await guestPage.getByRole("link", { name: "Totals" }).click();

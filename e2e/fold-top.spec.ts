@@ -48,7 +48,11 @@ test.describe("Folding the top of the Items tab", () => {
 
     await expectFolded(guest);
     await expectFolded(host);
+    await expect(peopleButton(host)).toHaveText(/2 people\s*Claim for others/);
+    await openPeople(host);
     await expect(peopleButton(host)).toHaveText(/2 people\s*Dana, Maya/);
+    await peopleButton(host).click();
+    await expectFolded(host);
     await expect(receiptButton(host)).toHaveText(/Receipt\s*Tap to scan/);
     await expect(receiptButton(host)).toHaveAttribute("aria-expanded", "false");
 
@@ -554,13 +558,16 @@ test.describe("The folded row's buttons", () => {
     await rescan(host, RECEIPT_FIXTURE);
     await expect(receiptButton(host)).toContainText("View or rescan");
     await host.setViewportSize({ width: 360, height: 640 });
-    for (const text of ["1 not joined yet", "View or rescan"]) {
+    const expectWhole = async (text: string) =>
       expect(
         await topRow(host)
           .getByText(text)
           .evaluate((el) => el.scrollWidth <= el.clientWidth),
       ).toBe(true);
-    }
+    await expectWhole("Claim for others");
+    await expectWhole("View or rescan");
+    await openPeople(host);
+    await expectWhole("1 not joined yet");
   });
 
   test("E2E-35: keyboard focus stays on screen when something folds or closes", async ({

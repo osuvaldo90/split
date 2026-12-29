@@ -69,7 +69,7 @@ PR descriptions:
 
 **Convex real-time subscriptions.** Frontend components use `useQuery(api.*)` to subscribe to live data — no manual polling or WebSocket management. Mutations trigger automatic re-renders across all connected clients.
 
-**Claims are a separate table.** Item splitting uses a many-to-many `claims` table (`itemId` + `participantId`) rather than arrays on items. This enables efficient per-session queries.
+**Claims are a separate table.** Item splitting uses a many-to-many `claims` table (`itemId` + `participantId`) rather than arrays on items. This enables efficient per-session queries. The host may claim for anyone on the bill, everyone else only for themselves; `claimedBy` says who made a claim when that wasn't the person it is for.
 
 **Draft state pattern.** New items live in local React state until the user finishes editing, preventing incomplete items from broadcasting to other participants. Only one draft allowed at a time (in `src/pages/Session.tsx`).
 
@@ -101,8 +101,9 @@ PR descriptions:
 
 - `pages/Home.tsx` — Create/join sessions, local history via `lib/billHistory.ts`
 - `pages/Session.tsx` — Main bill workspace; loads the bill's live data and shares it with the tabs
-- `components/Items.tsx` — The Items tab. People and receipt fold into one row (`components/FoldedTop.tsx`) and open under it. Without items, the host scans the receipt in a card where the items will go (`components/ScanCard.tsx`), so the row has only people. A part never folds over something unfinished: a name being added, a confirmation, or a scan that is running or failed. A rescan asks before replacing items (`components/ReceiptCapture.tsx`)
+- `components/Items.tsx` — The Items tab. People and receipt fold into one row (`components/FoldedTop.tsx`) and open under it. Without items, the host scans the receipt in a card where the items will go (`components/ScanCard.tsx`), so the row has only people. A part never folds over something unfinished: a name being added, a confirmation, or a scan that is running or failed. A rescan asks before replacing items (`components/ReceiptCapture.tsx`). With items, the host taps a name under People to claim for them (`components/ClaimBar.tsx`, `lib/claimTarget.ts`): a tap meant for someone else must never land on the host's own share
 - `lib/useReceiptScan.ts` — The host's receipt scan: upload, scan, and saving what it finds. Lives in `Session.tsx` so it survives switching tabs
+- `lib/billToasts.ts` — The pop-ups in `Session.tsx`, on any tab: who joined, and what the host just claimed for the viewer (never what was there when they opened the bill, or came with a spot they took)
 - `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
 - `components/Summary.tsx` — The Totals tab: what keeps the bill from being final, your own share, everyone else's, and the whole bill
 - `components/TaxTipSettings.tsx` — Configure fees, discounts and tip (one box with a % / $ switch; a percentage can include taxes & fees or not). `lib/useTipEditor.ts` holds the tip box's state and saving

@@ -3,6 +3,7 @@ import { useMutation } from "../lib/convex";
 import { getErrorMessage } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
+import { FOCUS_RING } from "../lib/styles";
 
 /**
  * What would be lost if this list went away now: a remove or take-a-spot
@@ -16,7 +17,8 @@ interface ParticipantsListProps {
   participants: Doc<"participants">[];
   currentParticipantId: Id<"participants"> | null;
   isHost: boolean;
-  // Host's "Claim for" mode: the placeholder selected, if any
+  hasItems: boolean;
+  // Host's "Claim for" mode: the person selected, if any
   claimingForId: Id<"participants"> | null;
   onClaimingForChange: (participantId: Id<"participants"> | null) => void;
   onHoldChange: (hold: ParticipantsHold) => void;
@@ -24,14 +26,16 @@ interface ParticipantsListProps {
 
 // The people part: everyone on the bill. The host can also add people by name
 // (placeholders until someone takes their spot) and remove anyone but
-// themselves. Tapping someone they added who hasn't joined yet selects them
-// for "Claim for" mode (see Items.tsx). For everyone else, tapping one offers
-// to take that spot (the host added them under another name).
+// themselves. With items on the bill, tapping anyone else, joined or not,
+// selects them for "Claim for" mode (see Items.tsx). For everyone but the host,
+// tapping someone who hasn't joined yet offers to take that spot (the host
+// added them under another name).
 export default function ParticipantsList({
   sessionId,
   participants,
   currentParticipantId,
   isHost,
+  hasItems,
   claimingForId,
   onClaimingForChange,
   onHoldChange,
@@ -152,52 +156,60 @@ export default function ParticipantsList({
 
   return (
     <div className="mb-3">
-      <div className="flex flex-wrap gap-1.5" data-testid="participants">
+      {isHost && hasItems && (
+        <p className="mb-2 text-sm text-gray-700">
+          {participants.length > 1
+            ? "Tap a name to claim items for them."
+            : "Add someone, then tap their name to claim for them."}
+        </p>
+      )}
+      <div
+        className={`flex flex-wrap ${isHost ? "gap-2" : "gap-1.5"}`}
+        data-testid="participants"
+      >
         {participants.map((participant) => {
           const isPlaceholder = participant.addedByHost === true;
-          const canClaimFor = isHost && isPlaceholder;
-          const isSelected = canClaimFor && participant._id === claimingForId;
-          const canRemove =
-            isHost &&
-            !participant.isHost &&
-            participant._id !== currentParticipantId;
+          if (isHost) {
+            const isSelf =
+              participant.isHost || participant._id === currentParticipantId;
+            return (
+              <HostChip
+                key={participant._id}
+                person={participant}
+                isSelected={participant._id === claimingForId}
+                onTap={
+                  hasItems && !isSelf
+                    ? () =>
+                        onClaimingForChange(
+                          participant._id === claimingForId
+                            ? null
+                            : participant._id,
+                        )
+                    : undefined
+                }
+                onRemove={
+                  isSelf
+                    ? undefined
+                    : () => {
+                        setPendingRemovalId(participant._id);
+                        setRemoveError(null);
+                      }
+                }
+                hasItems={hasItems}
+              />
+            );
+          }
           return (
             <div
               key={participant._id}
               data-testid="participant-chip"
               className={`flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-sm ${
-                isSelected
-                  ? "bg-blue-500 border border-blue-500 text-white"
-                  : isPlaceholder
-                    ? "bg-white border border-dashed border-gray-300"
-                    : "bg-gray-100"
+                isPlaceholder
+                  ? "bg-white border border-dashed border-gray-300"
+                  : "bg-gray-100"
               }`}
             >
-              {canClaimFor ? (
-                <button
-                  onClick={() =>
-                    onClaimingForChange(isSelected ? null : participant._id)
-                  }
-                  aria-pressed={isSelected}
-                  title={
-                    isSelected
-                      ? `Stop claiming for ${participant.name}`
-                      : `Claim items for ${participant.name}`
-                  }
-                  className="flex items-center gap-1 min-w-0"
-                >
-                  <span
-                    className={`font-medium truncate ${isSelected ? "" : "text-gray-600"}`}
-                  >
-                    {participant.name}
-                  </span>
-                  <span
-                    className={`shrink-0 text-xs italic ${isSelected ? "text-blue-100" : "text-gray-400"}`}
-                  >
-                    not joined yet
-                  </span>
-                </button>
-              ) : joinedGuest && isPlaceholder ? (
+              {joinedGuest && isPlaceholder ? (
                 <button
                   onClick={() => {
                     setPendingTakeoverId(participant._id);
@@ -233,33 +245,6 @@ export default function ParticipantsList({
                   )}
                 </>
               )}
-              {canRemove && (
-                <button
-                  onClick={() => {
-                    setPendingRemovalId(participant._id);
-                    setRemoveError(null);
-                  }}
-                  className={`shrink-0 rounded-full p-1 -mr-1 transition-colors ${
-                    isSelected
-                      ? "text-white hover:bg-blue-600"
-                      : "text-gray-500 hover:bg-gray-300"
-                  }`}
-                  aria-label={`Remove ${participant.name} from bill`}
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    className="h-3 w-3"
-                    viewBox="0 0 20 20"
-                    fill="currentColor"
-                  >
-                    <path
-                      fillRule="evenodd"
-                      d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                      clipRule="evenodd"
-                    />
-                  </svg>
-                </button>
-              )}
             </div>
           );
         })}
@@ -267,22 +252,12 @@ export default function ParticipantsList({
           <button
             onClick={() => setIsAdding(true)}
             data-focus-target="add-person"
-            className="px-2 py-0.5 border border-dashed border-gray-300 rounded-full text-sm text-gray-600 hover:border-gray-400 hover:text-gray-700 transition-colors"
+            className={`min-h-[46px] px-4 border border-dashed border-gray-400 rounded-full text-sm text-gray-600 hover:border-gray-500 hover:text-gray-700 transition-colors ${FOCUS_RING}`}
           >
             + Add person
           </button>
         )}
       </div>
-
-      {/* How to claim for people who haven't joined */}
-      {isHost &&
-        !claimingForId &&
-        !isAdding &&
-        participants.some((p) => p.addedByHost === true) && (
-          <p className="mt-1.5 text-xs text-gray-500">
-            Tap someone who hasn't joined yet to claim items for them.
-          </p>
-        )}
 
       {/* How to take a spot the host added under another name */}
       {joinedGuest &&
@@ -407,6 +382,124 @@ export default function ParticipantsList({
             differently.
           </p>
         </div>
+      )}
+    </div>
+  );
+}
+
+// A person as the host sees them. With items on the bill, tapping anyone but
+// the host selects them for "Claim for" mode.
+function HostChip({
+  person,
+  hasItems,
+  isSelected,
+  onTap,
+  onRemove,
+}: {
+  person: Doc<"participants">;
+  hasItems: boolean;
+  isSelected: boolean;
+  // Missing for the host, and without items: then the name is plain text
+  onTap?: () => void;
+  // Missing for the host
+  onRemove?: () => void;
+}) {
+  const { name } = person;
+  const isPlaceholder = person.addedByHost === true;
+  // Inside the outline of the chip, which the buttons fill
+  const focusRing = `focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+    isSelected
+      ? "focus-visible:outline-white"
+      : "focus-visible:outline-blue-600"
+  }`;
+
+  let look: string;
+  if (isSelected) look = "border-blue-500 bg-blue-500 text-white";
+  else if (onTap) {
+    look = `bg-white text-blue-700 ${isPlaceholder ? "border-dashed border-blue-500" : "border-blue-300"}`;
+  } else if (hasItems) look = "border-transparent";
+  else if (isPlaceholder) look = "border-dashed border-gray-300 bg-white";
+  else look = "border-transparent bg-gray-100";
+
+  const label = (
+    <>
+      <span className="truncate font-medium" title={name}>
+        {name}
+      </span>
+      {person.isHost && (
+        <span className="shrink-0 text-xs text-gray-500">(host)</span>
+      )}
+      {isPlaceholder && (
+        <span
+          className={`shrink-0 text-xs ${isSelected ? "" : "text-gray-600"}`}
+        >
+          not joined yet
+        </span>
+      )}
+    </>
+  );
+
+  return (
+    <div
+      data-testid="participant-chip"
+      className={`flex max-w-full min-w-0 min-h-[46px] border rounded-full text-sm ${look}`}
+    >
+      {onTap ? (
+        <button
+          type="button"
+          onClick={onTap}
+          aria-pressed={isSelected}
+          aria-label={`Claim items for ${name}${isPlaceholder ? ", not joined yet" : ""}`}
+          className={`flex items-center gap-1.5 min-w-[44px] min-h-[44px] pl-3.5 pr-2.5 rounded-full ${focusRing}`}
+        >
+          {isSelected && (
+            <svg
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={3}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M5 13l4 4L19 7" />
+            </svg>
+          )}
+          {label}
+        </button>
+      ) : (
+        <div
+          className={`flex items-center gap-1.5 min-w-0 ${
+            hasItems ? "px-1" : onRemove ? "pl-3.5 pr-1" : "px-3.5"
+          }`}
+        >
+          {label}
+        </div>
+      )}
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${name} from bill`}
+          className={`shrink-0 flex items-center justify-center w-9 min-h-[44px] rounded-full transition-colors ${focusRing} ${
+            isSelected ? "hover:bg-blue-600" : "text-gray-600 hover:bg-gray-200"
+          }`}
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+            className="h-3 w-3"
+            viewBox="0 0 20 20"
+            fill="currentColor"
+          >
+            <path
+              fillRule="evenodd"
+              d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+              clipRule="evenodd"
+            />
+          </svg>
+        </button>
       )}
     </div>
   );
