@@ -52,14 +52,14 @@ export default function ScanCard({
       <div
         className={`col-start-1 row-start-1 min-w-0 ${isCovered ? "invisible" : ""}`}
       >
-        <p
-          className={`text-lg font-medium break-words ${error ? "text-red-700" : "text-gray-900"}`}
-        >
-          {error ? error.title : "Scan the receipt"}
-        </p>
-        <p className="mt-1 text-sm text-gray-600 break-words whitespace-pre-line">
-          {error ? error.hint : "Take a photo and split fills in the items."}
-        </p>
+        {error ? (
+          <ScanText {...error} isError />
+        ) : (
+          <ScanText
+            title="Scan the receipt"
+            hint="Take a photo and split fills in the items."
+          />
+        )}
         <button
           type="button"
           onClick={() => onPick("camera")}
@@ -118,5 +118,29 @@ export default function ScanCard({
         </div>
       )}
     </div>
+  );
+}
+
+/** The text above the photo buttons. Errors look the same in the Receipt part. */
+export function ScanText({
+  title,
+  hint,
+  isError = false,
+}: {
+  title: string;
+  hint: string;
+  isError?: boolean;
+}) {
+  return (
+    <>
+      <p
+        className={`text-lg font-medium break-words ${isError ? "text-red-700" : "text-gray-900"}`}
+      >
+        {title}
+      </p>
+      <p className="mt-1 text-sm text-gray-600 break-words whitespace-pre-line">
+        {hint}
+      </p>
+    </>
   );
 }

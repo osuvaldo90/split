@@ -15,7 +15,7 @@ npm run build           # TypeScript check + Vite build
 # Testing
 npm test                # Run unit tests (Vitest) once
 npm run test:watch      # Run unit tests in watch mode
-npm run test:e2e        # Run Playwright E2E tests (starts a local Convex backend + Vite, needs Node 22+; reuses a dev server already on :5173; receipt scan mocked via convex/e2eReceipt.ts; cloud session: run `npx playwright install chromium` first)
+npm run test:e2e        # Run Playwright E2E tests (starts a local Convex backend + Vite, needs Node 22+; reuses a dev server already on :5173; receipt scan mocked via convex/e2eReceipt.ts, controlled with `controlScans` in e2e/items-top.ts; cloud session: run `npx playwright install chromium` first)
 npm run test:all        # Run unit + E2E tests
 
 # Lint
@@ -60,7 +60,7 @@ PR descriptions:
 
 - **Frontend**: React 19 + React Router 7 + TailwindCSS 4, built with Vite
 - **Backend**: [Convex](https://convex.dev) — serverless real-time database with TypeScript functions
-- **AI**: Anthropic SDK — Claude Vision API for receipt OCR via `convex/actions/parseReceipt.ts`
+- **AI**: Anthropic SDK — Claude Vision API for receipt OCR via `convex/actions/parseReceipt.ts`, run and saved by the server (`convex/receiptScans.ts`)
 
 ### Key Architectural Patterns
 
@@ -81,18 +81,19 @@ PR descriptions:
 - Import `query`/`mutation`/`action` (and `internal*`) from `convex/functions.ts`, never `_generated/server` (exception: `alerts.ts`, so a failing alert can't trigger another). Convex redacts plain errors in production, so the wrappers rethrow unexpected query/mutation errors as `ConvexError({ kind: "unexpected", message })` for the browser to report. The message is scrubbed (document IDs and quoted values removed) and has no stack; full details stay in the Convex logs. Actions record their own failures server-side and send the browser only `{ kind: "unexpected", reported: true }`.
 - Throw deliberate rejections (validation, permissions, "name taken") as `new ConvexError("user-facing message")`. These are shown to the user and never alert. A plain `throw new Error` means a bug and alerts.
 - Frontend: import `useMutation`/`useAction` from `src/lib/convex.ts` (they report failures, then rethrow). Show messages with `getErrorMessage(err, fallback)`. Call `reportError(err)` in any `catch` that swallows a non-Convex error. Render crashes go through `ErrorBoundary`.
-- `convex/errors.ts` groups, counts and throttles (one alert per error group per hour, plus an hourly digest). Hourly caps come in three budgets, each in its own document: browser reports (the public `errors:report`), public-action failures, and backend-only failures, so a flood in one can't hide the others. Only browser reports are folded into the overflow group. The hourly job runs from a wrapped action (`errors:runHourly`) so its own failure alerts. Events are kept 30 days, groups 90. `convex/crons.ts` runs the daily receipt-model check and the hourly job.
+- `convex/errors.ts` groups, counts and throttles (one alert per error group per hour, plus an hourly digest). Hourly caps come in three budgets, each in its own document: browser reports (the public `errors:report`), public-action failures (also the scans a host starts, although they run in an internal action), and backend-only failures, so a flood in one can't hide the others. Only browser reports are folded into the overflow group. The hourly job runs from a wrapped action (`errors:runHourly`) so its own failure alerts. Events are kept 30 days, groups 90. `convex/crons.ts` runs the daily receipt-model check and the hourly job.
 - Test alerts: `npx convex run errors:sendTest`. Check the model: `npx convex run actions/modelHealth:check`.
 
 ### Backend (`convex/`)
 
-- `schema.ts` — Data model: `sessions`, `participants`, `items`, `claims`, `fees`
+- `schema.ts` — Data model: `sessions`, `participants`, `items`, `claims`, `fees`, `receiptScans` (each bill's current scan)
 - `fees` table — Taxes, fees and whole-bill discounts (`kind: "discount"`, amount stored positive; missing `kind` = fee). Tips use pre-discount amounts
 - `calculations.ts` — Pure tax/tip/discount distribution logic (heavily tested). `calculateBill` is the only place the whole bill is worked out (used by both Totals and Tax & Tip), and `splitBill` splits it so the shares add up to it exactly
 - Tip states (`readTip`): missing `tipValue` = not set yet, 0 = no tip, anything else = set. Never show a tip that isn't set as $0.00
 - `sessions.ts` / `participants.ts` / `items.ts` / `claims.ts` / `fees.ts` — CRUD mutations and queries
-- `actions/parseReceipt.ts` — Calls Claude Vision API with Structured Outputs, confidence threshold 0.7+
-- `scanLimit.ts` — Daily receipt scan limits (whole app: `SCAN_DAILY_LIMIT`, per bill: 10; the day starts at 10:00 UTC). `parseReceipt` counts each scan here before calling Claude. Reaching a limit is returned, not thrown, so it isn't an error; one alert at half the app's limit and one at the limit
+- `receiptScans.ts` — A receipt scan from start to end. The host's page only calls `start`, a mutation (Convex sends those again after a lost connection, but not actions). The server then scans and saves everything it finds, or nothing, and the page follows along with the `current` query. Only the bill's current, running scan can change anything; a backstop ends one that never finishes
+- `actions/parseReceipt.ts` — `runScan`, scheduled by `receiptScans:start`, calls Claude Vision API with Structured Outputs (confidence threshold 0.7+, 5-minute deadline) and saves the result. The public `parseReceipt`, `receipts:saveReceiptImage`, `items:addBulk` and `fees:addBulk` are only for pages loaded before `receiptScans.ts` existed; don't call them
+- `scanLimit.ts` — Daily receipt scan limits (whole app: `SCAN_DAILY_LIMIT`, per bill: 10; the day starts at 10:00 UTC). Each scan is counted here right before Claude is called, if it is still the bill's current one. Reaching a limit is returned, not thrown, so it isn't an error; one alert at half the app's limit and one at the limit
 - `receiptNormalizer.ts` — Converts a scan to cents; negative lines become whole-bill discounts
 - `validation.ts` — Input bounds (names ≤100 chars, items ≤200 chars, money ≤$100k)
 
@@ -101,8 +102,8 @@ PR descriptions:
 - `pages/Home.tsx` — Starts a bill and lists recent bills (`lib/billHistory.ts`). "Have a bill code?" swaps the name box for the code step (`components/BillCodeForm.tsx`), which only opens a bill that exists: it never creates or joins one
 - `pages/Session.tsx` — Main bill workspace; loads the bill's live data and shares it with the tabs
 - `components/JoinGate.tsx` — The join page, the only place people join a bill. Shown at the bill's address to anyone who hasn't joined; a name typed on the home page comes along in the router state
-- `components/Items.tsx` — The Items tab. People and receipt fold into one row (`components/FoldedTop.tsx`) and open under it. Without items, the host scans the receipt in a card where the items will go (`components/ScanCard.tsx`), so the row has only people. A part never folds over something unfinished: a name being added, a confirmation, or a scan that is running or failed. A rescan asks before replacing items (`components/ReceiptCapture.tsx`). With items, the host taps a name under People to claim for them (`components/ClaimBar.tsx`, `lib/claimTarget.ts`): a tap meant for someone else must never land on the host's own share
-- `lib/useReceiptScan.ts` — The host's receipt scan: upload, scan, and saving what it finds. Lives in `Session.tsx` so it survives switching tabs
+- `components/Items.tsx` — The Items tab. People and receipt fold into one row (`components/FoldedTop.tsx`) and open under it. Without items, the host scans the receipt in a card where the items will go (`components/ScanCard.tsx`), so the row has only people. A part never folds by itself over something unfinished: a name being added, a confirmation, or a scan that is running or failed. The host can close the Receipt part of a failed scan, which clears its error for good. A rescan asks before replacing items (`components/ReceiptCapture.tsx`). With items, the host taps a name under People to claim for them (`components/ClaimBar.tsx`, `lib/claimTarget.ts`): a tap meant for someone else must never land on the host's own share. Claiming carries on when a scan replaces the items
+- `lib/useReceiptScan.ts` — The host's receipt scan: uploads the photo, starts the scan, and turns the server's scan state into what the host sees. Only the upload and its failure are local to the page. Lives in `Session.tsx` so they survive switching tabs
 - `lib/billToasts.ts` — The pop-ups in `Session.tsx`, on any tab: who joined, and what the host just claimed for the viewer (never what was there when they opened the bill, or came with a spot they took)
 - `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
 - `components/Summary.tsx` — The Totals tab: what keeps the bill from being final, your own share, everyone else's, and the whole bill

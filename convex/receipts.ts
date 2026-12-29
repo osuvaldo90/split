@@ -1,7 +1,21 @@
 import { mutation, query } from "./functions";
 import { ConvexError, v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 
-// Step 1: Generate a short-lived upload URL for receipt images
+/** The bill's current scan, also when it's over (see receiptScans.ts). */
+export async function getCurrentScan(
+  ctx: QueryCtx,
+  sessionId: Id<"sessions">,
+): Promise<Doc<"receiptScans"> | null> {
+  return await ctx.db
+    .query("receiptScans")
+    .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+    .unique();
+}
+
+// Generate a short-lived upload URL for receipt images. The page uploads the
+// photo there, then calls receiptScans:start with its storage ID.
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
@@ -9,7 +23,9 @@ export const generateUploadUrl = mutation({
   },
 });
 
-// Step 2: Save the storage ID to the session after upload (host only)
+// Save an uploaded photo on the bill (host only). Only for pages loaded before
+// receiptScans:start existed, which saves the photo itself: they call this and
+// then actions/parseReceipt:parseReceipt.
 export const saveReceiptImage = mutation({
   args: {
     sessionId: v.id("sessions"),
@@ -32,7 +48,7 @@ export const saveReceiptImage = mutation({
   },
 });
 
-// Step 3: Get the serving URL for a stored receipt (with session verification)
+// Get the serving URL for a stored receipt (with session verification)
 export const getReceiptUrl = query({
   args: {
     sessionId: v.id("sessions"),

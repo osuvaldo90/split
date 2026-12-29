@@ -106,7 +106,7 @@ export default function Session() {
   const receiptScan = useReceiptScan(
     session?._id,
     currentParticipantId,
-    items?.length,
+    isHost,
   );
 
   // Fetch participants for this session

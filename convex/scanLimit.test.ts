@@ -36,6 +36,17 @@ const RECEIPT = {
   handwritten_tip: null,
 };
 
+// The reply to a scan that worked: the items are on the bill, not in it.
+const SAVED = {
+  merchant: null,
+  items: [],
+  subtotal: null,
+  fees: [],
+  discounts: [],
+  total: null,
+  handwritten_tip: null,
+};
+
 function savePhoto(
   t: T,
   type = "image/png",
@@ -63,6 +74,11 @@ async function newBill(t: T, type?: string, size?: number): Promise<Bill> {
 
 function scan(t: T, bill: Bill) {
   return t.action(api.actions.parseReceipt.parseReceipt, bill);
+}
+
+async function itemNames(t: T, { sessionId }: Bill) {
+  const items = await t.query(api.items.listBySession, { sessionId });
+  return items.map((item) => item.name);
 }
 
 /** Scans once on each of `n` new bills, so no bill reaches its own limit. */
@@ -130,7 +146,8 @@ describe("daily scan limit", () => {
     const t = convexTest(schema);
     setLimit(5);
     const bill = await newBill(t);
-    expect(await scan(t, bill)).toEqual(RECEIPT);
+    expect(await scan(t, bill)).toEqual(SAVED);
+    expect(await itemNames(t, bill)).toEqual(["Tea"]);
     expect(claude.create).toHaveBeenCalledTimes(1);
     const { app, bill: billCount } = await counts(t);
     expect(app).toBe(1);
@@ -140,7 +157,7 @@ describe("daily scan limit", () => {
   it("allows the scan that reaches the limit and stops the next one", async () => {
     const t = convexTest(schema);
     setLimit(3);
-    expect(await scanNewBills(t, 3)).toEqual([RECEIPT, RECEIPT, RECEIPT]);
+    expect(await scanNewBills(t, 3)).toEqual([SAVED, SAVED, SAVED]);
     expect(claude.create).toHaveBeenCalledTimes(3);
 
     expect(await scan(t, await newBill(t))).toMatchObject(DAILY);
@@ -158,7 +175,7 @@ describe("daily scan limit", () => {
       }),
     );
     const bill = await newBill(t);
-    expect(await scan(t, bill)).toEqual(RECEIPT);
+    expect(await scan(t, bill)).toEqual(SAVED);
     expect(await scan(t, bill)).toMatchObject(DAILY);
   });
 
@@ -175,10 +192,7 @@ describe("daily scan limit", () => {
       name: "Soup",
       price: 700,
     });
-    const items = await t.query(api.items.listBySession, {
-      sessionId: bill.sessionId,
-    });
-    expect(items.map((i) => i.name)).toEqual(["Soup"]);
+    expect(await itemNames(t, bill)).toEqual(["Tea", "Soup"]);
     expect(await t.run((ctx) => ctx.db.query("errorGroups").collect())).toEqual(
       [],
     );
@@ -195,7 +209,7 @@ describe("daily scan limit", () => {
     expect(await scan(t, bill)).toMatchObject(DAILY);
 
     vi.setSystemTime(new Date("2026-12-16T10:00:00Z"));
-    expect(await scan(t, bill)).toEqual(RECEIPT);
+    expect(await scan(t, bill)).toEqual(SAVED);
     const { rows, app, bill: billCount } = await counts(t);
     expect(rows).toHaveLength(2); // Reset in place
     expect(app).toBe(1);
@@ -210,7 +224,7 @@ describe("daily scan limit", () => {
     for (let i = 0; i < 6; i++) bills.push(await newBill(t));
 
     const results = await Promise.all(bills.map((bill) => scan(t, bill)));
-    expect(results.filter((r) => "items" in r)).toHaveLength(2);
+    expect(results.filter((r) => "items" in r)).toEqual([SAVED, SAVED]);
     expect(results.filter((r) => "error" in r)).toHaveLength(4);
     expect(claude.create).toHaveBeenCalledTimes(5);
     expect((await counts(t)).app).toBe(5);
@@ -223,16 +237,16 @@ describe("scan limit per bill", () => {
     const t = convexTest(schema);
     const bill = await newBill(t);
     for (let i = 0; i < BILL_DAILY_LIMIT; i++) {
-      expect(await scan(t, bill)).toEqual(RECEIPT);
+      expect(await scan(t, bill)).toEqual(SAVED);
     }
     expect(await scan(t, bill)).toMatchObject(BILL);
     expect(claude.create).toHaveBeenCalledTimes(BILL_DAILY_LIMIT);
     expect((await counts(t)).app).toBe(BILL_DAILY_LIMIT);
 
-    expect(await scan(t, await newBill(t))).toEqual(RECEIPT);
+    expect(await scan(t, await newBill(t))).toEqual(SAVED);
 
     vi.setSystemTime(new Date("2026-12-16T10:00:00Z"));
-    expect(await scan(t, bill)).toEqual(RECEIPT);
+    expect(await scan(t, bill)).toEqual(SAVED);
   });
 });
 
@@ -360,7 +374,7 @@ describe("phone alerts", () => {
     await scanNewBills(t, 3);
     expect(await alertTitles(t)).toEqual([HALF, LIMIT]);
     setLimit(4);
-    expect(await scanNewBills(t, 3)).toMatchObject([RECEIPT, RECEIPT, DAILY]);
+    expect(await scanNewBills(t, 3)).toMatchObject([SAVED, SAVED, DAILY]);
     expect(await alertTitles(t)).toEqual([HALF, LIMIT]);
   });
 

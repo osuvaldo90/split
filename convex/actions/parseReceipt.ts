@@ -1,12 +1,26 @@
 "use node";
 
-import { action } from "../functions";
-import { v } from "convex/values";
+import {
+  action,
+  internalAction,
+  recordActionError,
+  reportedActionError,
+} from "../functions";
+import { ConvexError, v } from "convex/values";
 import Anthropic from "@anthropic-ai/sdk";
 import { createHash } from "node:crypto";
 import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import type { ActionCtx } from "../_generated/server";
 import { RECEIPT_MODEL } from "../model";
-import { E2E_RECEIPT_RESULT, shouldMockReceiptScan } from "../e2eReceipt";
+import {
+  E2E_RECEIPT_RESULT,
+  isLocalDeploymentUrl,
+  shouldMockReceiptScan,
+  splitE2EPhoto,
+} from "../e2eReceipt";
+import { handwrittenTipCents, normalizeReceipt } from "../receiptNormalizer";
+import { READING_DEADLINE_MS, type ScanFailure } from "../receiptScans";
 
 const RECEIPT_VALIDATION_PROMPT = `Analyze this image and determine if it is a receipt (a purchase record from a store, restaurant, or service).
 
@@ -194,7 +208,9 @@ const SUPPORTED_MEDIA_TYPES = [
 ] as const;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
-// Response type for parsed receipt data
+type FailedReceipt = Extract<ParsedReceipt, { error: string }>;
+
+// What reading a photo gives. Also the reply to old pages (see parseReceipt).
 export type ParsedReceipt =
   | {
       merchant: string | null;
@@ -237,11 +253,106 @@ type ReceiptValidationResponse =
       description: string;
     };
 
+interface Scan {
+  scanId: Id<"receiptScans">;
+  storageId: Id<"_storage">;
+}
+
+/** How a scan ended. The scan's row says the same to the host's page. */
+type ScanOutcome =
+  | { status: "saved" }
+  // A newer scan replaced it, or it was over already
+  | { status: "dropped" }
+  // The photo can't be scanned or read, or a limit is reached
+  | { status: "rejected"; reply: FailedReceipt }
+  // What it found can't be saved
+  | { status: "refused"; message: string }
+  | { status: "unexpected" };
+
 /**
- * Parse a receipt image using Claude Vision API.
- * The host scans the photo saved on their bill and gets structured receipt data.
- * Scanning has a daily limit (see scanLimit.ts).
- * Uses structured outputs for guaranteed JSON responses and image validation.
+ * Runs a scan that was started (see receiptScans.ts) and saves what it finds.
+ * Never throws: an unexpected failure ends the scan and is recorded here.
+ */
+async function scanAndSave(ctx: ActionCtx, scan: Scan): Promise<ScanOutcome> {
+  const { scanId } = scan;
+  try {
+    const receipt = await readPhoto(ctx, scan);
+    if (receipt === null) return { status: "dropped" };
+    if ("error" in receipt) {
+      const ended = await ctx.runMutation(internal.receiptScans.fail, {
+        scanId,
+        failure: toScanFailure(receipt),
+      });
+      return ended === "failed"
+        ? { status: "rejected", reply: receipt }
+        : { status: "dropped" };
+    }
+    // Convert dollars to cents (negative lines become discounts)
+    const { items, fees } = normalizeReceipt(receipt);
+    return await ctx.runMutation(internal.receiptScans.save, {
+      scanId,
+      items,
+      fees,
+      merchant: receipt.merchant,
+      tip: handwrittenTipCents(receipt.handwritten_tip),
+    });
+  } catch (error) {
+    // First end the scan, so the host isn't left waiting if recording fails
+    let ended: "failed" | "replaced" | "over" = "failed";
+    try {
+      ended = await ctx.runMutation(internal.receiptScans.fail, {
+        scanId,
+        failure: { kind: "unexpected" },
+      });
+    } catch (failError) {
+      console.error("Could not end the scan; its backstop will:", failError);
+    }
+    // "over": the backstop has recorded this scan's failure already
+    if (ended !== "over") {
+      // clientTriggered: a host starts scans
+      await recordActionError(ctx, error, true, "actions/parseReceipt");
+    }
+    return { status: ended === "failed" ? "unexpected" : "dropped" };
+  }
+}
+
+function toScanFailure(receipt: FailedReceipt): ScanFailure {
+  // The model may leave the reason out, although it's asked for one
+  if (!("rejection_reason" in receipt) || !receipt.rejection_reason) {
+    const raw = "raw" in receipt ? receipt.raw.slice(0, 500) : "";
+    return { kind: "unreadable", error: receipt.error, raw };
+  }
+  const reason = receipt.rejection_reason;
+  return reason === "daily_limit" || reason === "bill_limit"
+    ? { kind: "limit", reason }
+    : { kind: "rejected", reason };
+}
+
+/** Runs the scan that receiptScans:start has just started. */
+export const runScan = internalAction({
+  args: { scanId: v.id("receiptScans"), storageId: v.id("_storage") },
+  handler: async (ctx, args): Promise<null> => {
+    await scanAndSave(ctx, args);
+    return null;
+  },
+});
+
+const EMPTY_RECEIPT: ParsedReceipt = {
+  merchant: null,
+  items: [],
+  subtotal: null,
+  fees: [],
+  discounts: [],
+  total: null,
+  handwritten_tip: null,
+};
+
+/**
+ * Only for pages loaded before receiptScans:start existed, which is what the
+ * app calls now. Such a page waits for this reply and then saves what it says.
+ * The server has saved the scan by then, so the reply is a receipt with nothing
+ * on it: the page's own save is items:addBulk with no items, which changes
+ * nothing on a bill the server has scanned.
  */
 export const parseReceipt = action({
   args: {
@@ -250,68 +361,144 @@ export const parseReceipt = action({
     storageId: v.id("_storage"),
   },
   handler: async (ctx, args): Promise<ParsedReceipt> => {
-    // Get the image blob from Convex storage
-    const imageBlob = await ctx.storage.get(args.storageId);
-    if (!imageBlob) {
-      throw new Error("Image not found in storage");
-    }
-
-    // Photos the API would reject: tell the user instead of failing (and
-    // alerting) on the API's HTTP 400.
-    if (
-      !(SUPPORTED_MEDIA_TYPES as readonly string[]).includes(imageBlob.type)
-    ) {
-      return {
-        error: "unsupported_image",
-        rejection_reason: "unsupported_format",
-        description: `Unsupported image type: ${imageBlob.type || "unknown"}`,
-      };
-    }
-    if (imageBlob.size > MAX_IMAGE_BYTES) {
-      return {
-        error: "image_too_large",
-        rejection_reason: "too_large",
-        description: `Image is ${(imageBlob.size / 1024 / 1024).toFixed(1)} MB`,
-      };
-    }
-
-    // Count this scan toward today's limits. If this throws, nothing is scanned.
-    const reservation = await ctx.runMutation(internal.scanLimit.reserve, args);
-    if (!reservation.allowed) {
-      return {
-        error: "scan_limit",
-        rejection_reason: reservation.reason,
-        description: "Scanning is done for today",
-      };
-    }
-
-    const arrayBuffer = await imageBlob.arrayBuffer();
-    const imageBytes = Buffer.from(arrayBuffer);
-
-    // E2E tests: canned result for the fixture image on a local backend only
-    // (see e2eReceipt.ts). Never true on a cloud deployment.
-    if (
-      shouldMockReceiptScan(
-        process.env.CONVEX_CLOUD_URL,
-        createHash("sha256").update(imageBytes).digest("hex"),
-      )
-    ) {
-      return E2E_RECEIPT_RESULT;
-    }
-
-    // Convert image to base64
-    const base64 = imageBytes.toString("base64");
-
-    // Determine media type from blob
-    const mediaType = imageBlob.type as (typeof SUPPORTED_MEDIA_TYPES)[number];
-
-    // Initialize Anthropic client (API key from environment)
-    const anthropic = new Anthropic({
-      apiKey: process.env.ANTHROPIC_API_KEY,
+    const scanId: Id<"receiptScans"> = await ctx.runMutation(
+      internal.receiptScans.startFromOldPage,
+      args,
+    );
+    const outcome = await scanAndSave(ctx, {
+      scanId,
+      storageId: args.storageId,
     });
+    switch (outcome.status) {
+      case "saved":
+      case "dropped":
+        return EMPTY_RECEIPT;
+      case "rejected":
+        return outcome.reply;
+      case "refused":
+        throw new ConvexError(outcome.message);
+      case "unexpected":
+        throw reportedActionError();
+    }
+  },
+});
 
-    // Call Claude Vision API with structured outputs
-    const response = await anthropic.messages.create({
+/**
+ * Reads the scan's photo. Checks the photo first, then counts the scan toward
+ * the daily limits (see scanLimit.ts), then asks Claude. Returns null if the
+ * scan was replaced before it was counted.
+ */
+async function readPhoto(
+  ctx: ActionCtx,
+  { scanId, storageId }: Scan,
+): Promise<ParsedReceipt | null> {
+  // Get the image blob from Convex storage
+  const imageBlob = await ctx.storage.get(storageId);
+  if (!imageBlob) {
+    throw new Error("Image not found in storage");
+  }
+
+  // Photos the API would reject: tell the user instead of failing (and
+  // alerting) on the API's HTTP 400.
+  if (!(SUPPORTED_MEDIA_TYPES as readonly string[]).includes(imageBlob.type)) {
+    return {
+      error: "unsupported_image",
+      rejection_reason: "unsupported_format",
+      description: `Unsupported image type: ${imageBlob.type || "unknown"}`,
+    };
+  }
+  if (imageBlob.size > MAX_IMAGE_BYTES) {
+    return {
+      error: "image_too_large",
+      rejection_reason: "too_large",
+      description: `Image is ${(imageBlob.size / 1024 / 1024).toFixed(1)} MB`,
+    };
+  }
+
+  // Count this scan toward today's limits. If this throws, nothing is scanned.
+  const reservation = await ctx.runMutation(internal.scanLimit.reserve, {
+    scanId,
+  });
+  if (!reservation.allowed) {
+    if (reservation.reason === "over") return null;
+    return {
+      error: "scan_limit",
+      rejection_reason: reservation.reason,
+      description: "Scanning is done for today",
+    };
+  }
+
+  const imageBytes = new Uint8Array(await imageBlob.arrayBuffer());
+  return await withDeadline(
+    async (signal) =>
+      (await mockReceipt(imageBytes, signal)) ??
+      (await askClaude(ctx, imageBytes, imageBlob.type, signal)),
+  );
+}
+
+/** Gives up on work that takes too long, and tells it to stop. */
+async function withDeadline<T>(
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new Error(
+          `Reading the receipt took over ${READING_DEADLINE_MS / 60_000} minutes`,
+        ),
+      );
+      controller.abort();
+    }, READING_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([work(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * E2E tests: the result for the fixture image, on a local backend only (see
+ * e2eReceipt.ts). Always null on a cloud deployment.
+ */
+async function mockReceipt(
+  photo: Uint8Array,
+  signal: AbortSignal,
+): Promise<ParsedReceipt | null> {
+  const deploymentUrl = process.env.CONVEX_CLOUD_URL;
+  if (!isLocalDeploymentUrl(deploymentUrl)) return null;
+  const { image, resultUrl } = splitE2EPhoto(photo);
+  const sha256 = createHash("sha256").update(image).digest("hex");
+  if (!shouldMockReceiptScan(deploymentUrl, sha256)) return null;
+  if (!resultUrl) return E2E_RECEIPT_RESULT;
+  const response = await fetch(resultUrl, { signal });
+  if (!response.ok) throw new Error(`E2E scan failed (${response.status})`);
+  return (await response.json()) as ParsedReceipt;
+}
+
+/** Has the Claude Vision API read the photo, with structured outputs. */
+async function askClaude(
+  ctx: ActionCtx,
+  imageBytes: Uint8Array,
+  imageType: string,
+  signal: AbortSignal,
+): Promise<ParsedReceipt> {
+  // Convert image to base64
+  const base64 = Buffer.from(imageBytes).toString("base64");
+
+  // Determine media type from blob
+  const mediaType = imageType as (typeof SUPPORTED_MEDIA_TYPES)[number];
+
+  // Initialize Anthropic client (API key from environment)
+  const anthropic = new Anthropic({
+    apiKey: process.env.ANTHROPIC_API_KEY,
+  });
+
+  // Call Claude Vision API with structured outputs
+  const response = await anthropic.messages.create(
+    {
       model: RECEIPT_MODEL,
       // Sonnet 5.5 thinks adaptively by default; thinking tokens count toward
       // max_tokens, so leave headroom for both reasoning and the JSON output.
@@ -341,48 +528,49 @@ export const parseReceipt = action({
           schema: receiptValidationSchema,
         },
       },
+    },
+    { signal },
+  );
+
+  // Safety classifiers can decline a request (HTTP 200, no JSON body)
+  if (response.stop_reason === "refusal") {
+    // Usually the photo, not the code, so this alerts at low priority.
+    await ctx.runMutation(internal.errors.record, {
+      source: "backend",
+      functionName: "actions/parseReceipt:parseReceipt",
+      message: "Receipt scan was declined by the model (refusal)",
+      priority: "low",
+      clientTriggered: true,
     });
+    return { error: "Receipt scan was declined by the model", raw: "" };
+  }
 
-    // Safety classifiers can decline a request (HTTP 200, no JSON body)
-    if (response.stop_reason === "refusal") {
-      // Usually the photo, not the code, so this alerts at low priority.
-      await ctx.runMutation(internal.errors.record, {
-        source: "backend",
-        functionName: "actions/parseReceipt:parseReceipt",
-        message: "Receipt scan was declined by the model (refusal)",
-        priority: "low",
-        clientTriggered: true,
-      });
-      return { error: "Receipt scan was declined by the model", raw: "" };
-    }
+  // Extract text from response - structured outputs guarantees valid JSON.
+  // Thinking blocks may precede the text block, so find it by type.
+  const textBlock = response.content.find((block) => block.type === "text");
+  const responseText = textBlock?.type === "text" ? textBlock.text : "";
 
-    // Extract text from response - structured outputs guarantees valid JSON.
-    // Thinking blocks may precede the text block, so find it by type.
-    const textBlock = response.content.find((block) => block.type === "text");
-    const responseText = textBlock?.type === "text" ? textBlock.text : "";
+  // Parse the structured response
+  const result = JSON.parse(responseText) as ReceiptValidationResponse;
 
-    // Parse the structured response
-    const result = JSON.parse(responseText) as ReceiptValidationResponse;
-
-    // Check for non-receipt or low confidence
-    if (!result.is_receipt || result.confidence < CONFIDENCE_THRESHOLD) {
-      // Return validation error with rejection reason
-      if (!result.is_receipt) {
-        return {
-          error: "not_a_receipt",
-          rejection_reason: result.rejection_reason,
-          description: result.description,
-        };
-      }
-      // Low confidence on receipt - treat as uncertain
+  // Check for non-receipt or low confidence
+  if (!result.is_receipt || result.confidence < CONFIDENCE_THRESHOLD) {
+    // Return validation error with rejection reason
+    if (!result.is_receipt) {
       return {
-        error: "low_confidence",
-        rejection_reason: "other",
-        description: `Image may be a receipt but confidence is low (${Math.round(result.confidence * 100)}%)`,
+        error: "not_a_receipt",
+        rejection_reason: result.rejection_reason,
+        description: result.description,
       };
     }
+    // Low confidence on receipt - treat as uncertain
+    return {
+      error: "low_confidence",
+      rejection_reason: "other",
+      description: `Image may be a receipt but confidence is low (${Math.round(result.confidence * 100)}%)`,
+    };
+  }
 
-    // Valid receipt with sufficient confidence - return extracted data
-    return result.data;
-  },
-});
+  // Valid receipt with sufficient confidence - return extracted data
+  return result.data;
+}

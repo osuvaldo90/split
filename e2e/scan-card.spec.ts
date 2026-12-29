@@ -27,11 +27,14 @@ import {
   scanCard,
   startBill,
   test,
+  UPLOAD_FAILURES,
 } from "./items-top";
 
 const SMALL = { viewport: { width: 320, height: 640 } };
 const BLURRY = { error: "Not a receipt", rejection_reason: "blurry" };
 const LIMIT = { error: "Scan limit reached", rejection_reason: "bill_limit" };
+
+const EMPTY = { merchant: null, items: [], fees: [], discounts: [] };
 
 const takePhoto = (page: Page) =>
   page.getByRole("button", { name: "Take Photo" });
@@ -44,6 +47,8 @@ const reading = (page: Page) =>
   scanCard(page).getByText("Analyzing receipt...");
 const failure = (page: Page) =>
   scanCard(page).getByText("This image format isn't supported");
+const uploadFailure = (page: Page) =>
+  scanCard(page).getByText("The photo didn't upload");
 const photo = (page: Page) => page.getByRole("img", { name: "Receipt" });
 /** What screen readers were last told about the scan. */
 const announcement = (page: Page) => page.locator('p.sr-only[role="status"]');
@@ -172,7 +177,7 @@ test.describe("The scan card on a bill without items", () => {
 
         uploads.hold();
         scans.hold();
-        await scan(host, RECEIPT_FIXTURE);
+        await scan(host, scans.photo);
         const buttons = scanCard(host).getByRole("button", {
           name: "Uploading...",
         });
@@ -197,7 +202,7 @@ test.describe("The scan card on a bill without items", () => {
         await expectStill();
 
         if (!hasLink) {
-          scans.setAnswer({ merchant: null, items: [], fees: [] });
+          scans.setAnswer(EMPTY);
           scans.release();
           await expectReady(host);
           await expect(photoLink(host)).toBeVisible();
@@ -275,20 +280,24 @@ test.describe("The scan card on a bill without items", () => {
 
     // Uses up the bill's 10 scans, without getting any items
     scans.setAnswer(BLURRY);
+    let height = 0;
     for (let i = 1; i <= 10; i++) {
-      await scan(host, RECEIPT_FIXTURE);
+      if (i === 10) scans.hold();
+      await scan(host, scans.photo);
       await expect.poll(() => uploads.count()).toBe(i);
+      await expect.poll(() => scans.count()).toBe(i);
+      if (i === 10) {
+        await expect(reading(host)).toBeVisible();
+        height = (await box(scanCard(host))).height;
+        scans.release();
+      }
       await expect(
         scanCard(host).getByText("The image is too blurry"),
       ).toBeVisible();
     }
 
-    scans.setAnswer(undefined);
-    scans.hold();
-    await scan(host, RECEIPT_FIXTURE);
-    await expect(reading(host)).toBeVisible();
-    const { height } = await box(scanCard(host));
-    scans.release();
+    // The next one isn't read at all
+    await scan(host, scans.photo);
     const notice = scanCard(host).getByTestId("scan-limit-notice");
     await expect(notice).toContainText(
       "This bill has used its scans for today",
@@ -297,6 +306,7 @@ test.describe("The scan card on a bill without items", () => {
     await expect(announcement(host)).toHaveText(
       "This bill has used its scans for today. You can still add your items by hand below.",
     );
+    expect(scans.count()).toBe(10);
     expect((await box(scanCard(host))).height).toBeGreaterThanOrEqual(height);
     await expect(takePhoto(host)).toHaveCount(0);
     await expect(photoLink(host)).toHaveCount(0);
@@ -307,35 +317,66 @@ test.describe("The scan card on a bill without items", () => {
     await expect(announcement(host)).toHaveText("");
   });
 
-  test("E2E-40: a photo that can't be uploaded brings the card back without a message", async ({
+  test("E2E-40: a photo that can't be uploaded says so in the card, and the next one works", async ({
     open,
   }) => {
     const host = await open();
+    const scans = await controlScans(host);
     await startBill(host);
     await openPeople(host);
-    let failed = 0;
-    const abortUpload = async () => {
-      await host.route("**/api/storage/upload**", (route) => {
-        failed++;
-        return route.abort();
-      });
+    const expectUploadFailed = async () => {
+      await expect(uploadFailure(host)).toBeVisible();
+      await expect(uploadFailure(host)).toHaveClass(/text-red-700/);
+      await expect(
+        scanCard(host).getByText("Check your connection and try again."),
+      ).toBeVisible();
+      await expect(takePhoto(host)).toBeEnabled();
+      await expect(chooseImage(host)).toBeEnabled();
+      await expect(host.getByRole("button", { name: "Try Again" })).toHaveCount(
+        0,
+      );
+      await expect(announcement(host)).toHaveText(
+        "The photo didn't upload. Check your connection and try again.",
+      );
     };
-    await abortUpload();
-    await scan(host, RECEIPT_FIXTURE);
-    await expect.poll(() => failed).toBe(1);
-    await expectReady(host);
 
-    // Also when there was a message before
-    await host.unroute("**/api/storage/upload**");
-    await scan(host, UNSUPPORTED_PHOTO);
-    await expect(failure(host)).toBeVisible();
-    await abortUpload();
-    await scan(host, RECEIPT_FIXTURE);
-    await expect.poll(() => failed).toBe(2);
-    await expectReady(host);
-    await expect(failure(host)).toHaveCount(0);
+    // However it fails, nothing is scanned and the bill has no photo
+    for (const fail of UPLOAD_FAILURES) {
+      await host.route("**/api/storage/upload**", fail);
+      await scan(host, scans.photo);
+      await expectUploadFailed();
+      await expect(photoLink(host)).toHaveCount(0);
+      await host.unroute("**/api/storage/upload**");
+    }
+    expect(scans.count()).toBe(0);
+
+    // It takes the place of an earlier message, and a reload clears it
+    scans.setAnswer(BLURRY);
+    await scan(host, scans.photo);
+    const blurry = scanCard(host).getByText("The image is too blurry");
+    await expect(blurry).toBeVisible();
+    await expect(uploadFailure(host)).toHaveCount(0);
+    await host.route("**/api/storage/upload**", UPLOAD_FAILURES[0]);
+    await scan(host, scans.photo);
+    await expectUploadFailed();
+    await expect(blurry).toHaveCount(0);
     // The scan has nothing to do with the people part
     await expect(peopleButton(host)).toHaveAttribute("aria-expanded", "true");
+    await host.reload();
+    await expect(takePhoto(host)).toBeEnabled();
+    await expect(uploadFailure(host)).toHaveCount(0);
+
+    // A good one, after one that failed
+    await scan(host, scans.photo);
+    await expectUploadFailed();
+    await host.unroute("**/api/storage/upload**");
+    scans.setAnswer(undefined);
+    await scan(host, scans.photo);
+    await expect(
+      host.getByRole("heading", { name: "Items (3)" }),
+    ).toBeVisible();
+    await expectFolded(host);
+    await expect(announcement(host)).toHaveText("");
   });
 
   test("E2E-41: the card stays while the first item is typed", async ({
@@ -375,7 +416,7 @@ test.describe("The scan card on a bill without items", () => {
       if (step === "uploading") uploads.hold();
       if (step === "reading") scans.hold();
       if (step === "limit") scans.setAnswer(LIMIT);
-      await scan(host, RECEIPT_FIXTURE);
+      await scan(host, scans.photo);
       const shown = (within: Locator) =>
         step === "uploading"
           ? within.getByRole("button", { name: "Uploading..." }).first()
@@ -433,9 +474,10 @@ test.describe("The scan card on a bill without items", () => {
     await expect(
       receipt.getByText("This image format isn't supported"),
     ).toBeVisible();
-    await expect(
-      receipt.getByRole("button", { name: "Try Again" }),
-    ).toBeVisible();
+    await expect(chooseImage(host)).toBeEnabled();
+    await expect(host.getByRole("button", { name: "Try Again" })).toHaveCount(
+      0,
+    );
 
     await picker.setFiles(RECEIPT_FIXTURE);
     await expect(
@@ -494,7 +536,7 @@ test.describe("The scan card on a bill without items", () => {
 
     // Items arrive while a name is typed
     scans.hold();
-    await scan(host, RECEIPT_FIXTURE);
+    await scan(host, scans.photo);
     await expect(reading(host)).toBeVisible();
     await openPeople(host);
     await host.getByRole("button", { name: "+ Add person" }).click();
@@ -594,7 +636,7 @@ test.describe("The scan card on a bill without items", () => {
     await openReceipt(host);
     scans.hold();
     scans.setAnswer(BLURRY);
-    await rescan(host, RECEIPT_FIXTURE);
+    await rescan(host, scans.photo);
     await expect(
       part(host, "receipt").getByText("Analyzing receipt..."),
     ).toBeVisible();
@@ -618,7 +660,7 @@ test.describe("The scan card on a bill without items", () => {
     const pick = async (button: Locator) => {
       const fileChooser = host.waitForEvent("filechooser");
       await button.press("Enter");
-      await (await fileChooser).setFiles(RECEIPT_FIXTURE);
+      await (await fileChooser).setFiles(scans.photo);
     };
 
     // Uploading, reading, failed
@@ -651,7 +693,7 @@ test.describe("The scan card on a bill without items", () => {
     // A photo that can't be uploaded
     await host.route("**/api/storage/upload**", (route) => route.abort());
     await pick(takePhoto(host));
-    await expectReady(host);
+    await expect(uploadFailure(host)).toBeVisible();
     await expect(takePhoto(host)).toBeFocused();
     await host.unroute("**/api/storage/upload**");
 
@@ -665,16 +707,24 @@ test.describe("The scan card on a bill without items", () => {
     await addItem(guest, "Fries");
     await expect(receiptButton(host)).toBeVisible();
     await close.press("Enter");
-    await expect(receiptButton(host)).toBeFocused();
+    // The error has moved to the Receipt part, with its buttons
+    await expect(
+      host.getByRole("button", { name: "View original receipt" }),
+    ).toBeFocused();
 
     // The last item goes (deleted in the host's other tab), and comes back
     const otherTab = await host.context().newPage();
     await otherTab.goto(host.url());
     await deleteItem(otherTab, "Fries");
     await expect(takePhoto(host)).toBeFocused();
+    await expect(scanCard(host)).toBeVisible();
     await addItem(guest, "Fries");
-    await expect(receiptButton(host)).toBeFocused();
+    await expect(scanCard(host)).toHaveCount(0);
+    await expect(
+      part(host, "receipt").getByRole("button", { name: "Take Photo" }),
+    ).toBeFocused();
     await deleteItem(otherTab, "Fries");
+    await expect(scanCard(host)).toBeVisible();
 
     // Items arriving while reading
     scans.setAnswer(undefined);
@@ -704,7 +754,7 @@ test.describe("The scan card on a bill without items", () => {
     await expectFits();
     uploads.hold();
     scans.hold();
-    await scan(host, RECEIPT_FIXTURE);
+    await scan(host, scans.photo);
     await expectFits();
     uploads.release();
     await expect(reading(host)).toBeVisible();
@@ -731,7 +781,7 @@ test.describe("The scan card on a bill without items", () => {
     await expectFits();
 
     scans.setAnswer(LIMIT);
-    await scan(host, RECEIPT_FIXTURE);
+    await scan(host, scans.photo);
     await expect(gotIt(host)).toBeVisible();
     await expectFits();
   });
@@ -750,7 +800,7 @@ test.describe("The scan card on a bill without items", () => {
     };
     scans.hold();
     scans.setAnswer(BLURRY);
-    await scan(host, RECEIPT_FIXTURE);
+    await scan(host, scans.photo);
     await expect(reading(host)).toBeVisible();
     await visitTotals();
     await expect(reading(host)).toBeVisible();
@@ -763,7 +813,7 @@ test.describe("The scan card on a bill without items", () => {
     // One that works meanwhile
     scans.setAnswer(undefined);
     scans.hold();
-    await scan(host, RECEIPT_FIXTURE);
+    await scan(host, scans.photo);
     await expect(reading(host)).toBeVisible();
     await visitTotals(scans.release);
     await expect(
@@ -772,24 +822,24 @@ test.describe("The scan card on a bill without items", () => {
     await expectFolded(host);
   });
 
-  test("E2E-51: a first scan that can't save everything says so next to its items", async ({
+  test("E2E-51: a first scan that can't save everything saves nothing, and says so in the card", async ({
     open,
   }) => {
     const host = await open();
     const scans = await controlScans(host);
     await startBill(host);
-    // Items are saved first, and then a fee over the limit is refused
+    // The items are fine, but the fee is over the limit
     scans.setAnswer({
       merchant: null,
       items: [{ name: "Soup", price: 7, quantity: 1 }],
       fees: [{ label: "Tax", amount: 200000 }],
     });
-    await scan(host, RECEIPT_FIXTURE);
-    await expect(item(host, "Soup")).toBeVisible();
+    await scan(host, scans.photo);
     await expect(
-      part(host, "receipt").getByText("cannot exceed $100,000"),
+      scanCard(host).getByText("cannot exceed $100,000"),
     ).toBeVisible();
     await expect(announcement(host)).toContainText("cannot exceed $100,000");
-    await expect(receiptButton(host)).toHaveAttribute("aria-expanded", "true");
+    await expect(item(host, "Soup")).toHaveCount(0);
+    await expect(takePhoto(host)).toBeEnabled();
   });
 });

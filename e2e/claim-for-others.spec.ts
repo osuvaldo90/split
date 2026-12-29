@@ -3,6 +3,7 @@ import {
   addItem,
   addPerson,
   chip,
+  controlScans,
   controlUpdates,
   deleteItem,
   expectFolded,
@@ -15,6 +16,7 @@ import {
   part,
   peopleButton,
   receiptButton,
+  rescan,
   startBill,
   test,
 } from "./items-top";
@@ -850,5 +852,168 @@ test.describe("What someone sees of claims made for them", () => {
         40,
       );
     }
+  });
+});
+
+test.describe("A scan that finishes while the host is claiming for someone", () => {
+  const heading = (page: Page, count: number) =>
+    page.getByRole("heading", { name: `Items (${count})` });
+  const allClaimers = (page: Page) => page.getByTestId("claimer-chips");
+
+  test("E2E-72: claiming carries on with the new items, without a tap meant for an old one", async ({
+    open,
+  }) => {
+    const host = await open();
+    const guest = await open();
+    const scans = await controlScans(host);
+    const code = await startBill(host);
+    await addItem(host, "Fries");
+    await join(guest, code, "Maya");
+    await claimFor(host, "Maya");
+    await item(host, "Fries").click();
+    await expect(claimers(guest, "Fries")).toHaveText("Maya");
+    await expect(toast(guest)).toHaveCount(0, { timeout: 10_000 });
+    const guestToasts = await recordToasts(guest);
+
+    scans.hold();
+    await openReceipt(host);
+    await rescan(host, scans.photo);
+    await expect(
+      part(host, "receipt").getByText("Analyzing receipt..."),
+    ).toBeVisible();
+    // A tap in the same instant the new items appear
+    await host.evaluate(() => {
+      const seen = window as unknown as { tapped?: boolean };
+      new MutationObserver((_, observer) => {
+        const card = [
+          ...document.querySelectorAll<HTMLElement>(".rounded-lg"),
+        ].find((el) => el.textContent?.startsWith("Margherita Pizza"));
+        if (!card) return;
+        observer.disconnect();
+        card.click();
+        seen.tapped = true;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    scans.release();
+    await expect(heading(host, 3)).toBeVisible();
+    await expectFolded(host);
+    expect(
+      await host.evaluate(
+        () => (window as unknown as { tapped?: boolean }).tapped,
+      ),
+    ).toBe(true);
+    await expect(bar(host)).toContainText("Claiming for Maya");
+    // Past the moment that taps are ignored for
+    await host.waitForTimeout(1500);
+    for (const page of [host, guest]) {
+      await expect(allClaimers(page)).toHaveCount(0);
+      await expect(page.getByText("claimed this for you")).toHaveCount(0);
+    }
+    expect(await guestToasts()).toEqual([]);
+
+    // Then taps are for Maya, also right after a single item is added
+    await expect(item(host, "Lemonade")).toContainText("Tap to claim for Maya");
+    await item(host, "Lemonade").click();
+    await expect(claimers(guest, "Lemonade")).toHaveText("Maya");
+    await expect(allClaimers(host)).toHaveCount(1);
+    await addItem(host, "Tea");
+    await item(host, "Tea").click();
+    await expect(claimers(guest, "Tea")).toHaveText("Maya");
+
+    // After a reload, they are the host's own
+    await host.reload();
+    await expect(heading(host, 4)).toBeVisible();
+    await expect(bar(host)).toHaveCount(0);
+    await item(host, "Caesar Salad").click();
+    await expect(claimers(guest, "Caesar Salad")).toHaveText("Dana");
+  });
+
+  test("E2E-73: a tap on an old item before the page hears of the scan claims nothing", async ({
+    open,
+  }) => {
+    const host = await open();
+    const guest = await open();
+    const updates = await controlUpdates(host);
+    const scans = await controlScans(host);
+    const reports: string[] = [];
+    host.on("console", (message) => {
+      if (message.text().includes("Reporting error:")) {
+        reports.push(message.text());
+      }
+    });
+    const code = await startBill(host);
+    await addItem(host, "Fries");
+    await addPeople(host, "Jules");
+    await join(guest, code, "Julie");
+    await expect(peopleButton(host)).toContainText("3 people");
+    await claimFor(host, "Jules");
+    scans.hold();
+    await openReceipt(host);
+    await rescan(host, scans.photo);
+    await expect(
+      part(host, "receipt").getByText("Analyzing receipt..."),
+    ).toBeVisible();
+
+    // Someone takes the spot meanwhile, too
+    updates.hold();
+    await takeSpot(guest, "Jules");
+    scans.release();
+    await expect(heading(guest, 3)).toBeVisible();
+    await expect(heading(host, 1)).toBeVisible();
+    await expect(bar(host)).toContainText("Claiming for Jules");
+    await item(host, "Fries").click();
+    // Long enough for the tap to reach the backend and come back
+    await host.waitForTimeout(500);
+    updates.release();
+    await expect(heading(host, 3)).toBeVisible();
+    await expect(bar(host)).toContainText("Claiming for Julie");
+    await host.waitForTimeout(1500);
+    for (const page of [host, guest]) {
+      await expect(allClaimers(page)).toHaveCount(0);
+    }
+    expect(reports).toEqual([]);
+
+    await item(host, "Lemonade").click();
+    await expect(claimers(guest, "Lemonade")).toHaveText("Julie");
+  });
+
+  test("E2E-74: a scan that fails leaves claiming alone, and a receipt without items ends it", async ({
+    open,
+  }) => {
+    const host = await open();
+    const guest = await open();
+    const scans = await controlScans(host);
+    const code = await startBill(host);
+    await addItem(host, "Fries");
+    await join(guest, code, "Maya");
+    await claimFor(host, "Maya");
+
+    scans.setAnswer({ error: "Not a receipt", rejection_reason: "blurry" });
+    await openReceipt(host);
+    await rescan(host, scans.photo);
+    const blurry = part(host, "receipt").getByText("The image is too blurry");
+    await expect(blurry).toBeVisible();
+    await expect(bar(host)).toContainText("Claiming for Maya");
+    await item(host, "Fries").click();
+    await expect(claimers(guest, "Fries")).toHaveText("Maya");
+
+    // Neither Change nor choosing someone closes the error
+    await bar(host).getByRole("button", { name: "Change" }).click();
+    await expect(nameButton(host, "Maya")).toBeFocused();
+    await expect(blurry).toBeVisible();
+    await nameButton(host, "Maya").click();
+    await expect(bar(host)).toHaveCount(0);
+    await nameButton(host, "Maya").click();
+    await expect(bar(host)).toContainText("Claiming for Maya");
+    await expect(blurry).toBeVisible();
+
+    scans.setAnswer({ merchant: null, items: [], fees: [], discounts: [] });
+    await rescan(host, scans.photo);
+    await expectScanCard(host, 2);
+    await expect(bar(host)).toHaveCount(0);
+    await addItem(guest, "Salad");
+    await expectFolded(host);
+    await expect(bar(host)).toHaveCount(0);
+    await expect(allClaimers(host)).toHaveCount(0);
   });
 });

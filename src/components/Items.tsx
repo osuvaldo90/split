@@ -4,11 +4,12 @@ import { useOutletContext } from "react-router";
 import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { useFocusFallback } from "../lib/useFocusFallback";
-import { findClaimTarget } from "../lib/claimTarget";
+import { areItemsReplaced, findClaimTarget } from "../lib/claimTarget";
 import { splitScanError, type ReceiptScanState } from "../lib/useReceiptScan";
+import { FOCUS_RING } from "../lib/styles";
 import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture, { type PhotoSource } from "../components/ReceiptCapture";
-import ScanCard from "../components/ScanCard";
+import ScanCard, { ScanText } from "../components/ScanCard";
 import ClaimBar from "../components/ClaimBar";
 import ClaimableItem from "../components/ClaimableItem";
 import ReceiptImageViewer from "../components/ReceiptImageViewer";
@@ -49,7 +50,7 @@ export default function Items() {
   // Host's "Claim for" mode: item taps claim for this person, who may have
   // joined or not. Whoever takes their spot takes their place here. It ends
   // with Done, when leaving this tab, and by itself when they are removed or
-  // the last item goes.
+  // the last item goes. It carries on when a scan replaces the items.
   const [claimingForId, setClaimingForId] = useState<Id<"participants"> | null>(
     null,
   );
@@ -70,7 +71,9 @@ export default function Items() {
     : currentParticipantId;
 
   // When the mode ends by itself, a tap can already be on its way, meant for
-  // the person it was for. Taps that start before this time do nothing.
+  // the person it was for. When a scan replaces the items during it, a tap can
+  // be meant for an old item where a new one is now. Taps that start before this
+  // time do nothing.
   const ignoreTapsBeforeRef = useRef(0);
   const pressStartRef = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -78,6 +81,14 @@ export default function Items() {
       ignoreTapsBeforeRef.current = performance.now() + 1000;
     }
   }, [timesEndedByItself]);
+  const previousItemsRef = useRef(items);
+  useLayoutEffect(() => {
+    const previousItems = previousItemsRef.current;
+    previousItemsRef.current = items;
+    if (claimingForId && areItemsReplaced(previousItems, items)) {
+      ignoreTapsBeforeRef.current = performance.now() + 1000;
+    }
+  }, [items, claimingForId]);
 
   function isTapTooLate() {
     const start = pressStartRef.current ?? performance.now();
@@ -94,8 +105,13 @@ export default function Items() {
   // With items, people and receipt fold into one row and each opens under it.
   // Without items, the host scans the receipt in a card where the items will
   // go, and only people are in the row. Until it's known which of the two it
-  // is, and for whom, neither shows.
-  const topReady = Boolean(items && people.length > 0 && currentParticipantId);
+  // is, for whom, and how the host's scan is doing, neither shows.
+  const topReady = Boolean(
+    items &&
+    people.length > 0 &&
+    currentParticipantId &&
+    !receiptScan.isLoading,
+  );
   const hasItems = topReady && items.length > 0;
   const isEmpty = topReady && items.length === 0;
 
@@ -112,15 +128,15 @@ export default function Items() {
     (peopleFold === "folded-after-adding" && peopleHold === "adding");
 
   // The host's receipt part, only with items. A scan keeps it open until it
-  // works or its message is dismissed. One that is filling an empty bill has
-  // worked already, so the part doesn't open for it.
+  // works or its message is closed. An error can be closed with the receipt
+  // button, but not a scan that is still going, nor a limit notice, which has a
+  // button of its own.
   const scan = receiptScan.state;
   const [receiptOpen, setReceiptOpen] = useState(false);
-  const isScanHeld =
-    isHost &&
-    scan.step !== "idle" &&
-    !(scan.step === "processing" && scan.savingFirstItems);
-  const receiptVisible = hasItems && isHost && (receiptOpen || isScanHeld);
+  const canPick = scan.step === "idle" || scan.step === "error";
+  const isScanHeld = isHost && !canPick;
+  const receiptVisible =
+    hasItems && isHost && (receiptOpen || scan.step !== "idle");
 
   // The first items fold everything, also after the bill was emptied
   const [hadItems, setHadItems] = useState(false);
@@ -132,13 +148,6 @@ export default function Items() {
     }
   }
 
-  // For showCapture, which can run long after the photo was picked
-  const hasItemsRef = useRef(hasItems);
-  useLayoutEffect(() => {
-    hasItemsRef.current = hasItems;
-  }, [hasItems]);
-
-  const canPick = scan.step === "idle" || scan.step === "error";
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -157,19 +166,14 @@ export default function Items() {
   function handleReceiptTap() {
     if (!isHost) {
       setShowReceiptImage(true);
+    } else if (scan.step === "error") {
+      // Closes the part and the error with it, for good
+      receiptScan.dismiss();
+      setReceiptOpen(false);
     } else if (!isScanHeld) {
       setReceiptOpen(!receiptOpen);
       if (!receiptOpen) setPeopleFold("folded");
     }
-  }
-
-  // After a scan that didn't work: the capture buttons, ready for another try.
-  // Not a tap on the receipt button, so a name being typed isn't dropped.
-  // Without items, the card brings its own buttons back.
-  function showCapture() {
-    if (!hasItemsRef.current) return;
-    setReceiptOpen(true);
-    setPeopleFold((fold) => (fold === "open" ? "folded-after-adding" : fold));
   }
 
   function handleClaimingForChange(id: Id<"participants"> | null) {
@@ -198,19 +202,24 @@ export default function Items() {
     input.current?.click();
   }
 
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     // Picking the same photo again should count as a change
     e.target.value = "";
     if (!file) return;
     // The scan itself keeps the part open; once it works, it folds
     setReceiptOpen(false);
-    if (!(await receiptScan.start(file))) showCapture();
+    receiptScan.start(file);
   }
 
+  // Got it, at the scan limit: the photo buttons again.
+  // Not a tap on the receipt button, so a name being typed isn't dropped.
+  // Without items, the card brings its own buttons back.
   function handleDismiss() {
     receiptScan.dismiss();
-    showCapture();
+    if (!hasItems) return;
+    setReceiptOpen(true);
+    setPeopleFold((fold) => (fold === "open" ? "folded-after-adding" : fold));
   }
 
   // Draft item handlers
@@ -252,7 +261,7 @@ export default function Items() {
             isHost={isHost}
             hasItems={hasItems}
             hasPhoto={Boolean(session.receiptImageId)}
-            scanStep={isScanHeld ? scan.step : "idle"}
+            scan={scan}
             peopleOpen={peopleVisible}
             peopleHeld={isConfirming}
             onPeopleTap={handlePeopleTap}
@@ -321,29 +330,49 @@ export default function Items() {
         >
           {receiptVisible && (
             <div className="mb-3">
-              {/* Capture UI, also while uploading */}
-              {(scan.step === "idle" || scan.step === "uploading") && (
+              {/* Photo buttons, also while uploading, and right under an error
+                  for the next try. ReceiptCapture keeps its place in the tree
+                  through all of these, and with it the replace question. */}
+              {(canPick || scan.step === "uploading") && (
                 <div>
-                  {session.receiptImageId && (
-                    <div className="mb-3">
-                      <p className="text-sm text-gray-600">
-                        Receipt uploaded. Upload a new one to replace existing
-                        items.
-                      </p>
-                      <button
-                        onClick={() => setShowReceiptImage(true)}
-                        data-focus-target="view-receipt"
-                        className="text-sm text-blue-500 underline hover:text-blue-600"
-                      >
-                        View original receipt
-                      </button>
+                  {scan.step === "error" ? (
+                    <div className="mb-3 text-center">
+                      <ScanText {...splitScanError(scan.message)} isError />
                     </div>
+                  ) : (
+                    session.receiptImageId && (
+                      <div className="mb-3">
+                        <p className="text-sm text-gray-600">
+                          Receipt uploaded. Upload a new one to replace existing
+                          items.
+                        </p>
+                        <button
+                          onClick={() => setShowReceiptImage(true)}
+                          data-focus-target="view-receipt"
+                          className="text-sm text-blue-500 underline hover:text-blue-600"
+                        >
+                          View original receipt
+                        </button>
+                      </div>
+                    )
                   )}
                   <ReceiptCapture
                     itemCount={items.length}
                     isUploading={scan.step === "uploading"}
                     onPick={handlePick}
                   />
+                  {scan.step === "error" && session.receiptImageId && (
+                    <div className="mt-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setShowReceiptImage(true)}
+                        data-focus-target="view-receipt"
+                        className={`min-h-[44px] px-4 text-sm text-blue-700 underline rounded-lg hover:text-blue-800 ${FOCUS_RING}`}
+                      >
+                        View original receipt
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -371,53 +400,6 @@ export default function Items() {
                     className="mt-3 min-h-[44px] px-4 py-2 bg-white border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors"
                   >
                     Got it
-                  </button>
-                </div>
-              )}
-
-              {/* Error state */}
-              {scan.step === "error" && (
-                <div className="text-center py-6">
-                  <div className="text-red-500 mb-3">
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      className="h-12 w-12 mx-auto"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                      />
-                    </svg>
-                  </div>
-                  {scan.message.includes("\n\n") ? (
-                    <>
-                      <p className="text-red-600 font-medium">
-                        {scan.message.split("\n\n")[0]}
-                      </p>
-                      <p className="text-sm text-gray-600 mt-1">
-                        {scan.message.split("\n\n")[1]}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-red-600 font-medium">
-                        Something went wrong
-                      </p>
-                      <p className="text-sm text-gray-600 mt-1">
-                        {scan.message}
-                      </p>
-                    </>
-                  )}
-                  <button
-                    onClick={handleDismiss}
-                    className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
-                  >
-                    Try Again
                   </button>
                 </div>
               )}
