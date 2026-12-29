@@ -104,7 +104,8 @@ function TaxTipForm({ context }: { context: LoadedContext }) {
   // Follows what is in the tip box while the host types
   const { tipState } = readTip(tip);
   const isPercent = tip.tipType !== "manual";
-  const tipsOnFees = tip.tipType === "percent_total";
+  const tipsOnTotal = tip.tipType === "percent_total";
+  const tipBase = tipsOnTotal ? "total" : "items subtotal";
   const bill = calculateBill({
     items,
     fees,
@@ -403,20 +404,22 @@ function TaxTipForm({ context }: { context: LoadedContext }) {
               <button
                 type="button"
                 role="switch"
-                aria-checked={tipsOnFees}
-                onClick={() => tip.setTipOnFees(!tipsOnFees)}
+                // The visible words change with the position, but a switch's
+                // name must not: "Tip on items subtotal, off" would be wrong
+                aria-label="Tip on total"
+                aria-checked={tipsOnTotal}
+                onClick={() => tip.setTipOnTotal(!tipsOnTotal)}
                 className={`mt-1 w-full min-h-[44px] flex items-center justify-between gap-3 rounded-md text-left text-sm text-gray-700 ${FOCUS_RING}`}
               >
-                Tip on taxes & fees too
+                Tip on {tipBase}
+                {/* Blue either way: both positions are a choice, not an "off" */}
                 <span
                   aria-hidden="true"
-                  className={`shrink-0 w-11 h-6 p-0.5 rounded-full transition-colors ${
-                    tipsOnFees ? "bg-blue-600" : "bg-gray-400"
-                  }`}
+                  className="shrink-0 w-11 h-6 p-0.5 rounded-full bg-blue-600"
                 >
                   <span
                     className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                      tipsOnFees ? "translate-x-5" : ""
+                      tipsOnTotal ? "translate-x-5" : ""
                     }`}
                   />
                 </span>
@@ -435,7 +438,7 @@ function TaxTipForm({ context }: { context: LoadedContext }) {
               ? formatTip(tipState, 0)
               : !isPercent
                 ? "Set amount"
-                : `${tip.tipValue}% of items${tipsOnFees ? ", taxes & fees" : ""}`}
+                : `${tip.tipValue}% of ${tipBase}`}
           </p>
         )}
 

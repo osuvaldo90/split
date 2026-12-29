@@ -101,7 +101,7 @@ export function useTipEditor(
       });
       void save();
     },
-    setTipOnFees: (on: boolean) => {
+    setTipOnTotal: (on: boolean) => {
       change({
         ...shown,
         tipType: on ? "percent_total" : "percent_subtotal",
