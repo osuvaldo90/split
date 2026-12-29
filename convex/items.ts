@@ -1,10 +1,71 @@
 import { query, mutation } from "./functions";
 import { ConvexError, v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { getCurrentScan } from "./receipts";
 import {
   validateItemName,
   validateMoney,
   validateQuantity,
 } from "./validation";
+
+interface ItemInput {
+  name: string;
+  price: number; // In cents
+  quantity?: number;
+}
+
+type ValidItem = Required<ItemInput>;
+
+/** Checks a list of items from a receipt. */
+export function validateItems(items: ItemInput[]): ValidItem[] {
+  // Validate array length to prevent DoS
+  if (items.length > 500) {
+    throw new ConvexError("Too many items (max 500)");
+  }
+  return items.map((item) => ({
+    name: validateItemName(item.name),
+    price: validateMoney(item.price, "Price"),
+    quantity: item.quantity !== undefined ? validateQuantity(item.quantity) : 1,
+  }));
+}
+
+/** Replaces all of a bill's items, and with them their claims. */
+export async function replaceItems(
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">,
+  items: ValidItem[],
+): Promise<Id<"items">[]> {
+  // First, delete all existing items and their claims for this session
+  const existingItems = await ctx.db
+    .query("items")
+    .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+    .collect();
+
+  for (const item of existingItems) {
+    // Delete claims for this item
+    const claims = await ctx.db
+      .query("claims")
+      .withIndex("by_item", (q) => q.eq("itemId", item._id))
+      .collect();
+
+    for (const claim of claims) {
+      await ctx.db.delete(claim._id);
+    }
+
+    // Delete the item
+    await ctx.db.delete(item._id);
+  }
+
+  // Now insert the new items
+  const itemIds = [];
+  for (const { name, price, quantity } of items) {
+    itemIds.push(
+      await ctx.db.insert("items", { sessionId, name, price, quantity }),
+    );
+  }
+  return itemIds;
+}
 
 // List all items in a session
 export const listBySession = query({
@@ -135,7 +196,11 @@ export const remove = mutation({
   },
 });
 
-// Bulk add items (from OCR) - replaces existing items for the session (host only)
+// Bulk add items (from OCR) - replaces existing items for the session (host only).
+// Only for pages loaded before the server saved scans itself (receiptScans.ts).
+// They call this after every scan, which must not wipe what the server saved or
+// the claims made since, so it changes nothing on a bill the server has scanned.
+// It still saves a scan that was running when that server version went live.
 export const addBulk = mutation({
   args: {
     sessionId: v.id("sessions"),
@@ -149,11 +214,6 @@ export const addBulk = mutation({
     ),
   },
   handler: async (ctx, args) => {
-    // Validate array length to prevent DoS
-    if (args.items.length > 500) {
-      throw new ConvexError("Too many items (max 500)");
-    }
-
     // Verify participant is host
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
@@ -166,45 +226,9 @@ export const addBulk = mutation({
     }
 
     // Validate all items before making any changes
-    const validatedItems = args.items.map((item) => ({
-      name: validateItemName(item.name),
-      price: validateMoney(item.price, "Price"),
-      quantity:
-        item.quantity !== undefined ? validateQuantity(item.quantity) : 1,
-    }));
+    const items = validateItems(args.items);
 
-    // First, delete all existing items and their claims for this session
-    const existingItems = await ctx.db
-      .query("items")
-      .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
-      .collect();
-
-    for (const item of existingItems) {
-      // Delete claims for this item
-      const claims = await ctx.db
-        .query("claims")
-        .withIndex("by_item", (q) => q.eq("itemId", item._id))
-        .collect();
-
-      for (const claim of claims) {
-        await ctx.db.delete(claim._id);
-      }
-
-      // Delete the item
-      await ctx.db.delete(item._id);
-    }
-
-    // Now insert the validated items
-    const itemIds = [];
-    for (const item of validatedItems) {
-      const itemId = await ctx.db.insert("items", {
-        sessionId: args.sessionId,
-        name: item.name,
-        price: item.price,
-        quantity: item.quantity,
-      });
-      itemIds.push(itemId);
-    }
-    return itemIds;
+    if (await getCurrentScan(ctx, args.sessionId)) return [];
+    return await replaceItems(ctx, args.sessionId, items);
   },
 });

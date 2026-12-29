@@ -134,11 +134,24 @@ const shares = splitBill(bill, feeAmounts, tipType, [...people, unclaimed]);
 - `sessions.updateTip` without a `tipValue` saves "not set"; switching between % and $ does that too
 - The bill is final when the tip is set (0 counts) and every item is claimed
 
+### Receipt Scans
+
+Once a photo is uploaded, its scan belongs to the server, so a lost connection, a reload or a closed page doesn't lose it.
+
+1. The host's page uploads the photo and calls `receiptScans:start`, which saves the photo on the bill, records the scan in `receiptScans` and schedules the work
+2. `actions/parseReceipt:runScan` has Claude read the photo (at most 5 minutes)
+3. `receiptScans:save` saves the items, fees, merchant and handwritten tip in one mutation, or nothing if any part is invalid. A failure is kept on the scan until the host closes it or scans again
+4. The page follows the scan with the `receiptScans:current` query
+
+- Each bill has one current scan. A newer one replaces it, and an older result that comes in later is dropped
+- A scan still running after 6 minutes is marked as failed
+- Pages loaded before this existed still call `actions/parseReceipt:parseReceipt` and save the reply themselves. The server saves those scans too, replies with an empty receipt, and ignores the page's `items:addBulk` and `fees:addBulk`
+
 ### Daily Scan Limit
 
 Receipt scanning has a daily limit for the whole app and for each bill, counted in the `scanCounts` table.
 
-- The host scans the photo saved on their bill; each scan is counted in one mutation (`convex/scanLimit.ts`) right before it runs, and stays counted if it fails
+- Each scan is counted in one mutation (`convex/scanLimit.ts`) right before Claude reads the photo, and stays counted if it fails
 - The day starts at 10:00 UTC (night or early morning in the US)
 - At a limit the host sees a notice, and items can still be added by hand
 - One phone alert at half the app's limit and one at the limit, each day
@@ -167,11 +180,12 @@ See `.planning/phases/11-security-review/SECURITY-AUDIT.md` for the full securit
 | `convex/calculations.ts`           | Tax/tip distribution logic             |
 | `convex/validation.ts`             | Input validation helpers               |
 | `convex/claims.ts`                 | Claim/unclaim mutations                |
+| `convex/receiptScans.ts`           | Receipt scans, run by the server       |
 | `convex/scanLimit.ts`              | Daily receipt scan limits              |
 | `convex/sessions.ts`               | Session CRUD and code generation       |
 | `src/components/Summary.tsx`       | Totals: your share, others, whole bill |
 | `src/components/Items.tsx`         | Items tab: people, scan card, items    |
-| `src/lib/useReceiptScan.ts`        | Receipt upload and scan                |
+| `src/lib/useReceiptScan.ts`        | Receipt upload, and the scan's state   |
 | `src/components/ClaimableItem.tsx` | Item claiming UI                       |
 | `src/components/InlineItem.tsx`    | Inline item editing                    |
 

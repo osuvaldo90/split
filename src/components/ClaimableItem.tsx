@@ -17,7 +17,8 @@ interface ClaimableItemProps {
   actingParticipantId: Id<"participants"> | null;
   // Set while the host is claiming for someone
   claimingForName?: string;
-  // Whether a tap was meant for someone the host is no longer claiming for
+  // Whether a tap was meant for someone the host is no longer claiming for, or
+  // for an item that a scan has just replaced
   isTapTooLate?: () => boolean;
   // Draft mode props - item is local only, not in DB yet
   isDraft?: boolean;

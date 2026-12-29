@@ -7,6 +7,7 @@ import {
   addPerson,
   chip,
   controlMutations,
+  controlScans,
   deleteItem,
   expectFolded,
   expectPeople,
@@ -79,7 +80,7 @@ async function emptyBill(host: Page) {
 }
 
 test.describe("The host's name box", () => {
-  test("E2E-64: it is always there for the host, without focus, and never for a guest", async ({
+  test("E2E-81: it is always there for the host, without focus, and never for a guest", async ({
     open,
   }) => {
     const host = await open({ viewport: { width: 320, height: 640 } });
@@ -148,7 +149,7 @@ test.describe("The host's name box", () => {
     await expectBox();
   });
 
-  test("E2E-65: people are added in a row, by tapping Add or with Enter, without leaving the box", async ({
+  test("E2E-82: people are added in a row, by tapping Add or with Enter, without leaving the box", async ({
     open,
   }) => {
     const host = await open(TOUCH);
@@ -226,7 +227,7 @@ test.describe("The host's name box", () => {
     await expect(nameInput(host)).not.toBeFocused();
   });
 
-  test("E2E-66: pressing Add with the keyboard moves on to the box", async ({
+  test("E2E-83: pressing Add with the keyboard moves on to the box", async ({
     open,
   }) => {
     const host = await open();
@@ -253,7 +254,7 @@ test.describe("The host's name box", () => {
     await expectPeople(host, 3);
   });
 
-  test("E2E-67: a taken name stays with its message, over a fold too, until the host clears it or leaves the tab", async ({
+  test("E2E-84: a taken name stays with its message, over a fold too, until the host clears it or leaves the tab", async ({
     open,
   }) => {
     const host = await open();
@@ -305,9 +306,11 @@ test.describe("The host's name box", () => {
     // Nor when a scan fails
     await openReceipt(host);
     await rescan(host, UNSUPPORTED_PHOTO);
-    await host.getByRole("button", { name: "Try Again" }).click();
+    await expect(receiptButton(host)).toContainText("Couldn't read it");
     await settle(host);
     await expect(part(host, "people")).toBeHidden();
+    await receiptButton(host).click();
+    await expectFolded(host);
     // Folded by the receipt and by claiming for someone
     await reopen();
     await openReceipt(host);
@@ -344,7 +347,7 @@ test.describe("The host's name box", () => {
     }
   });
 
-  test("E2E-68: an add that is still running when People folds finishes", async ({
+  test("E2E-85: an add that is still running when People folds finishes", async ({
     open,
   }) => {
     const host = await open();
@@ -380,7 +383,7 @@ test.describe("The host's name box", () => {
 });
 
 test.describe("When People folds around the name box", () => {
-  test("E2E-69: an empty box without focus lets it fold when items arrive", async ({
+  test("E2E-86: an empty box without focus lets it fold when items arrive", async ({
     open,
   }) => {
     const host = await open();
@@ -439,19 +442,21 @@ test.describe("When People folds around the name box", () => {
     await expectOpen(host);
   });
 
-  test("E2E-70: the same after a failed scan", async ({ open }) => {
+  test("E2E-87: the same after a scan that hit the limit", async ({ open }) => {
     const host = await open();
+    const scans = await controlScans(host);
+    scans.setAnswer({ error: "scan_limit", rejection_reason: "bill_limit" });
     await startBill(host);
     await addItem(host, "Fries");
     for (const name of ["Sam", ""]) {
       await openReceipt(host);
-      await rescan(host, UNSUPPORTED_PHOTO);
-      const tryAgain = host.getByRole("button", { name: "Try Again" });
-      await expect(tryAgain).toBeVisible();
+      await rescan(host, scans.photo);
+      const gotIt = host.getByRole("button", { name: "Got it" });
+      await expect(gotIt).toBeVisible();
       await openPeople(host);
       await nameInput(host).fill(name);
-      await tryAgain.click();
-      await expect(tryAgain).toHaveCount(0);
+      await gotIt.click();
+      await expect(gotIt).toHaveCount(0);
       if (name) {
         await settle(host);
         await expectOpen(host);
@@ -465,8 +470,54 @@ test.describe("When People folds around the name box", () => {
     }
   });
 
+  test("E2E-91: people can be added next to a scan's error, and a rescan keeps a typed name", async ({
+    open,
+  }) => {
+    const host = await open(TOUCH);
+    const scans = await controlScans(host);
+    await startBill(host);
+    await addItem(host, "Fries");
+    scans.setAnswer({ error: "Not a receipt", rejection_reason: "blurry" });
+    await openReceipt(host);
+    await rescan(host, scans.photo);
+    const error = part(host, "receipt").getByText("The image is too blurry");
+    await expect(error).toBeVisible();
+
+    // Both parts are open, and adding leaves the error alone
+    await openPeople(host);
+    await settle(host);
+    await expect(nameInput(host)).not.toBeFocused();
+    await nameInput(host).tap();
+    for (const name of ["Jules", "Bea"]) {
+      await host.keyboard.type(name);
+      await addNameButton(host).tap();
+      await expect(chip(host, name)).toBeVisible();
+      await expect(nameInput(host)).toHaveValue("");
+      await expect(nameInput(host)).toBeFocused();
+    }
+    await expect(error).toBeVisible();
+    await host.keyboard.type("jules");
+    await host.keyboard.press("Enter");
+    await expect(taken(host)).toBeVisible();
+    await expect(error).toBeVisible();
+
+    // The next scan works, and replaces the items under the open part
+    scans.setAnswer(undefined);
+    await rescan(host, scans.photo);
+    await expect(
+      host.getByRole("heading", { name: "Items (3)" }),
+    ).toBeVisible();
+    await expect(item(host, "Fries")).toHaveCount(0);
+    await expect(part(host, "receipt")).toBeHidden();
+    await settle(host);
+    await expectOpen(host);
+    await expect(nameInput(host)).toHaveValue("jules");
+    await expect(taken(host)).toBeVisible();
+    await expect(chip(host, "Bea")).toBeVisible();
+  });
+
   for (const touch of [true, false]) {
-    test(`E2E-71: a ${touch ? "tap" : "click"} that leaves the box lands where it was aimed`, async ({
+    test(`E2E-88: a ${touch ? "tap" : "click"} that leaves the box lands where it was aimed`, async ({
       open,
     }) => {
       const press = (target: Locator) =>
@@ -521,7 +572,7 @@ test.describe("When People folds around the name box", () => {
     });
   }
 
-  test("E2E-72: nothing moves during a press, also one that ends without a click", async ({
+  test("E2E-89: nothing moves during a press, also one that ends without a click", async ({
     open,
   }) => {
     const host = await open();
@@ -543,7 +594,7 @@ test.describe("When People folds around the name box", () => {
     await expect(claimers(host, "Fries")).toHaveCount(0);
   });
 
-  test("E2E-73: focus goes to the People button after a confirmation, never to the box", async ({
+  test("E2E-90: focus goes to the People button after a confirmation, never to the box", async ({
     open,
   }) => {
     const host = await open();

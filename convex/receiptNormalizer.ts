@@ -12,9 +12,12 @@ interface ScannedReceipt {
 
 interface NormalizedReceipt {
   items: Array<{ name: string; price: number; quantity: number }>;
-  /** Fees and whole-bill discounts, ready for `fees.addBulk`. */
+  /** Fees and whole-bill discounts, ready to save. */
   fees: Array<{ label: string; amount: number; kind: "fee" | "discount" }>;
 }
+
+// Higher than for the receipt itself: a wrong tip is easy to miss
+const HANDWRITTEN_TIP_CONFIDENCE_THRESHOLD = 0.8;
 
 /** Dollars to integer cents (`|| 0` turns -0 into 0). */
 function toCents(dollars: number): number {
@@ -62,4 +65,24 @@ export function normalizeReceipt(receipt: ScannedReceipt): NormalizedReceipt {
   }
 
   return { items, fees: [...fees, ...discounts] };
+}
+
+/**
+ * The handwritten tip in cents, or null if there is none, it isn't an amount
+ * ("CASH") or it's hard to read.
+ */
+export function handwrittenTipCents(
+  tip:
+    | { detected: boolean; amount?: number | null; confidence: number }
+    | null
+    | undefined,
+): number | null {
+  if (
+    !tip?.detected ||
+    typeof tip.amount !== "number" ||
+    tip.confidence < HANDWRITTEN_TIP_CONFIDENCE_THRESHOLD
+  ) {
+    return null;
+  }
+  return toCents(tip.amount);
 }

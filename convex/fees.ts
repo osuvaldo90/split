@@ -1,5 +1,8 @@
 import { query, mutation } from "./functions";
 import { ConvexError, v, type Infer } from "convex/values";
+import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { getCurrentScan } from "./receipts";
 import { feeKind } from "./schema";
 import { validateMoney } from "./validation";
 
@@ -31,6 +34,51 @@ function validateFeeLabel(label: string, kind: FeeKind | undefined): string {
     );
   }
   return trimmed;
+}
+
+interface FeeInput {
+  label: string;
+  amount: number; // In cents
+  kind?: FeeKind;
+}
+
+/** Checks a list of fees and discounts from a receipt. */
+export function validateFees(fees: FeeInput[]): FeeInput[] {
+  // Validate array length to prevent DoS
+  if (fees.length > MAX_FEES_PER_SESSION) {
+    throw new ConvexError(`Too many fees (max ${MAX_FEES_PER_SESSION})`);
+  }
+  return fees.map((fee) => ({
+    label: validateFeeLabel(fee.label, fee.kind),
+    amount: validateMoney(fee.amount, `${kindName(fee.kind)} amount`),
+    kind: fee.kind,
+  }));
+}
+
+/** Replaces all of a bill's fees and discounts with ones that were checked. */
+export async function replaceFees(
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">,
+  fees: FeeInput[],
+): Promise<Id<"fees">[]> {
+  // Delete all existing fees for this session
+  const existingFees = await ctx.db
+    .query("fees")
+    .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+    .collect();
+
+  for (const fee of existingFees) {
+    await ctx.db.delete(fee._id);
+  }
+
+  // Insert the new fees
+  const feeIds = [];
+  for (const { label, amount, kind } of fees) {
+    feeIds.push(
+      await ctx.db.insert("fees", { sessionId, label, amount, kind }),
+    );
+  }
+  return feeIds;
 }
 
 // List all fees in a session
@@ -82,7 +130,9 @@ export const add = mutation({
   },
 });
 
-// Bulk add fees and discounts (from OCR) - replaces the existing ones for the session (host only)
+// Bulk add fees and discounts (from OCR) - replaces the existing ones for the session (host only).
+// Only for pages loaded before the server saved scans itself. Changes nothing on
+// a bill the server has scanned (see items:addBulk).
 export const addBulk = mutation({
   args: {
     sessionId: v.id("sessions"),
@@ -96,11 +146,6 @@ export const addBulk = mutation({
     ),
   },
   handler: async (ctx, args) => {
-    // Validate array length to prevent DoS
-    if (args.fees.length > MAX_FEES_PER_SESSION) {
-      throw new ConvexError(`Too many fees (max ${MAX_FEES_PER_SESSION})`);
-    }
-
     // Verify participant is host
     const participant = await ctx.db.get(args.participantId);
     if (!participant || !participant.isHost) {
@@ -113,34 +158,10 @@ export const addBulk = mutation({
     }
 
     // Validate all fees before making any changes
-    const validatedFees = args.fees.map((fee) => ({
-      label: validateFeeLabel(fee.label, fee.kind),
-      amount: validateMoney(fee.amount, `${kindName(fee.kind)} amount`),
-      kind: fee.kind,
-    }));
+    const fees = validateFees(args.fees);
 
-    // Delete all existing fees for this session
-    const existingFees = await ctx.db
-      .query("fees")
-      .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
-      .collect();
-
-    for (const fee of existingFees) {
-      await ctx.db.delete(fee._id);
-    }
-
-    // Insert the validated fees
-    const feeIds = [];
-    for (const fee of validatedFees) {
-      const feeId = await ctx.db.insert("fees", {
-        sessionId: args.sessionId,
-        label: fee.label,
-        amount: fee.amount,
-        kind: fee.kind,
-      });
-      feeIds.push(feeId);
-    }
-    return feeIds;
+    if (await getCurrentScan(ctx, args.sessionId)) return [];
+    return await replaceFees(ctx, args.sessionId, fees);
   },
 });
 

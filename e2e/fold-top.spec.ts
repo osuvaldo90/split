@@ -6,6 +6,7 @@ import {
   addPerson,
   chip,
   chooseImage,
+  controlScans,
   controlUploads,
   deleteItem,
   expectFolded,
@@ -26,6 +27,7 @@ import {
   startBill,
   test,
   topRow,
+  UPLOAD_FAILURES,
 } from "./items-top";
 
 test.describe("Folding the top of the Items tab", () => {
@@ -398,7 +400,7 @@ test.describe("Scanning again on a bill with items", () => {
     expect(await photoUrl()).not.toBe(before);
   });
 
-  test("E2E-31: a scan stays in view until it works or its message is dismissed", async ({
+  test("E2E-31: a scan stays in view until it works or its error is closed", async ({
     open,
   }) => {
     const host = await open();
@@ -417,7 +419,7 @@ test.describe("Scanning again on a bill with items", () => {
     await rescan(host, UNSUPPORTED_PHOTO);
 
     // Uploading: neither button nor another tab gets rid of it
-    const expectHeld = async (detail: string) => {
+    const expectInView = async (detail: string) => {
       await expect(receiptButton(host)).toHaveText(
         new RegExp(`Receipt\\s*${detail}`),
       );
@@ -425,11 +427,14 @@ test.describe("Scanning again on a bill with items", () => {
         "aria-expanded",
         "true",
       );
+      await expect(part(host, "receipt")).toBeVisible();
+    };
+    const expectHeld = async (detail: string) => {
+      await expectInView(detail);
       await expect(receiptButton(host)).toHaveAttribute(
         "aria-disabled",
         "true",
       );
-      await expect(part(host, "receipt")).toBeVisible();
     };
     await expectHeld("Reading\\.\\.\\.");
     await receiptButton(host).click({ force: true });
@@ -444,22 +449,27 @@ test.describe("Scanning again on a bill with items", () => {
       "This image format isn't supported",
     );
     await expect(message).toBeVisible();
-    await expectHeld("Couldn't read it");
+    await expectInView("Couldn't read it");
     await openPeople(host);
     await expect(message).toBeVisible();
     await host.getByRole("link", { name: "Totals" }).click();
     await expect(host).toHaveURL(/summary$/);
     await host.getByRole("link", { name: "Items" }).click();
     await expect(message).toBeVisible();
-    await expectHeld("Couldn't read it");
+    await expectInView("Couldn't read it");
     await expect(item(host, "Fries")).toBeVisible();
     // The guest only has the new photo to view
     await expectFolded(guest);
     await expect(receiptButton(guest)).toContainText("View photo");
 
-    // Try Again: the buttons, with People folded, and the question once more
+    // The receipt button closes it, and leaves People alone
     await openPeople(host);
-    await host.getByRole("button", { name: "Try Again" }).click();
+    await expect(receiptButton(host)).not.toHaveAttribute("aria-disabled");
+    await receiptButton(host).click();
+    await expect(message).toHaveCount(0);
+    await expect(part(host, "receipt")).toBeHidden();
+    await expect(peopleButton(host)).toHaveAttribute("aria-expanded", "true");
+    await openReceipt(host);
     await expect(message).toHaveCount(0);
     await expect(part(host, "people")).toBeHidden();
     await rescan(host, RECEIPT_FIXTURE);
@@ -502,19 +512,69 @@ test.describe("Scanning again on a bill with items", () => {
     await expectFolded(host);
   });
 
-  test("E2E-33: a photo that can't be uploaded leaves the buttons ready", async ({
+  test("E2E-33: a photo that can't be uploaded says so, until it's closed or the next one works", async ({
     open,
   }) => {
     const host = await open();
+    const scans = await controlScans(host);
     await startBill(host);
     await addItem(host, "Fries");
-    await host.route("**/api/storage/upload**", (route) => route.abort());
+    await item(host, "Fries").click();
+    const claims = host.getByTestId("claimer-chips");
+    await expect(claims).toHaveText("Dana");
+    const receipt = part(host, "receipt");
+    const title = receipt.getByText("The photo didn't upload");
+    const blurry = receipt.getByText("The image is too blurry");
+
+    // After a scan that failed, whose message doesn't come back
+    scans.setAnswer({ error: "Not a receipt", rejection_reason: "blurry" });
     await openReceipt(host);
-    await rescan(host, RECEIPT_FIXTURE);
-    await expect(chooseImage(host)).toBeEnabled();
+    await rescan(host, scans.photo);
+    await expect(blurry).toBeVisible();
+    const picker = host.waitForEvent("filechooser");
+    await host.locator('input[type="file"]').last().dispatchEvent("click");
+    await host.route("**/api/storage/upload**", UPLOAD_FAILURES[0]);
+    await (await picker).setFiles(scans.photo);
+
+    await expect(title).toBeVisible();
+    await expect(blurry).toHaveCount(0);
+    await expect(
+      receipt.getByText("Check your connection and try again."),
+    ).toBeVisible();
+    await expect(receiptButton(host)).toHaveText(/Receipt\s*Didn't upload/);
     await expect(receiptButton(host)).toHaveAttribute("aria-expanded", "true");
-    await expect(receiptButton(host)).toContainText("Tap to scan");
+    await expect(host.locator('p.sr-only[role="status"]')).toHaveText(
+      "The photo didn't upload. Check your connection and try again.",
+    );
+    await expect(claims).toHaveText("Dana");
+    await receiptButton(host).click();
+    await expectFolded(host);
+    await expect(receiptButton(host)).toContainText("View or rescan");
+    await openReceipt(host);
+    await expect(chooseImage(host)).toBeEnabled();
+    await expect(title).toHaveCount(0);
+    await expect(blurry).toHaveCount(0);
     await expect(item(host, "Fries")).toBeVisible();
+
+    // Both messages are closed for good
+    await host.reload();
+    await expectFolded(host);
+    await expect(receiptButton(host)).toContainText("View or rescan");
+    expect(scans.count()).toBe(1);
+
+    // A good one, with the usual question
+    await openReceipt(host);
+    await rescan(host, scans.photo);
+    await expect(title).toBeVisible();
+    await host.unroute("**/api/storage/upload**");
+    scans.setAnswer(undefined);
+    await rescan(host, scans.photo);
+    await expect(
+      host.getByRole("heading", { name: "Items (3)" }),
+    ).toBeVisible();
+    await expectFolded(host);
+    await expect(item(host, "Fries")).toHaveCount(0);
+    await expect(claims).toHaveCount(0);
   });
 });
 
@@ -621,10 +681,12 @@ test.describe("The folded row's buttons", () => {
     await expect(chip(guest, "Jules")).toHaveCount(0);
     await expect(peopleButton(guest)).toBeFocused();
 
-    // Try Again
+    // Closing an error
     await receiptButton(host).press("Enter");
     await rescan(host, UNSUPPORTED_PHOTO);
-    await host.getByRole("button", { name: "Try Again" }).press("Enter");
-    await expect(takePhoto).toBeFocused();
+    await expect(receiptButton(host)).toContainText("Couldn't read it");
+    await receiptButton(host).press("Enter");
+    await expectFolded(host);
+    await expect(receiptButton(host)).toBeFocused();
   });
 });

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -6,7 +9,10 @@ import {
   type Browser,
   type BrowserContextOptions,
   type Page,
+  type Route,
+  type WebSocketRoute,
 } from "@playwright/test";
+import { E2E_RECEIPT_RESULT, E2E_TRAILER_MARK } from "../convex/e2eReceipt";
 
 // The row that people and receipt fold into. Without items, the host has only
 // people in it, and scans from the card below.
@@ -87,7 +93,7 @@ export const UNSUPPORTED_PHOTO = {
   mimeType: "image/bmp",
   buffer: Buffer.from("BM not a receipt"),
 };
-export type Photo = string | typeof UNSUPPORTED_PHOTO;
+export type Photo = string | { name: string; mimeType: string; buffer: Buffer };
 
 export const PHONE = { width: 390, height: 844 };
 
@@ -216,6 +222,13 @@ export async function expectFolded(page: Page) {
   await expect(part(page, "receipt")).toBeHidden();
 }
 
+/** Ways for a photo upload to fail: no connection, refused, garbled reply. */
+export const UPLOAD_FAILURES: ((route: Route) => Promise<void>)[] = [
+  (route) => route.abort(),
+  (route) => route.fulfill({ status: 500, body: "No" }),
+  (route) => route.fulfill({ status: 200, body: "<html>" }),
+];
+
 /** Holds photo uploads back until released, and counts them. */
 export async function controlUploads(page: Page) {
   let release = () => {};
@@ -238,29 +251,43 @@ export async function controlUploads(page: Page) {
 }
 
 /**
- * Holds the replies to scans back until released, and can replace what they
- * say. The scan itself still runs on the local backend.
+ * Decides when scans of its `photo` are done and what they find. The server
+ * runs and saves scans, so this has the local backend ask a small server here
+ * for the result (see convex/e2eReceipt.ts).
  */
 export async function controlScans(page: Page) {
   let holding = false;
   let answer: unknown;
+  let requests = 0;
   const held: (() => void)[] = [];
-  await page.routeWebSocket(/\/sync$/, (ws) => {
-    const server = ws.connectToServer();
-    server.onMessage((message) => {
-      const reply = JSON.parse(String(message));
-      if (reply.type !== "ActionResponse") return ws.send(message);
-      const send = () =>
-        ws.send(
-          answer
-            ? JSON.stringify({ ...reply, success: true, result: answer })
-            : message,
-        );
-      if (holding) held.push(send);
-      else send();
-    });
+  const reply = (response: ServerResponse) => {
+    if (answer === "crash") response.statusCode = 500;
+    response.end(JSON.stringify(answer ?? E2E_RECEIPT_RESULT));
+  };
+  const server = createServer((_, response) => {
+    requests++;
+    if (holding) held.push(() => reply(response));
+    else reply(response);
   });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  page.context().on("close", () => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const { port } = server.address() as AddressInfo;
   return {
+    photo: {
+      name: "receipt.png",
+      mimeType: "image/png",
+      buffer: Buffer.concat([
+        readFileSync(RECEIPT_FIXTURE),
+        Buffer.from(`${E2E_TRAILER_MARK}http://127.0.0.1:${port}/`),
+      ]),
+    },
+    /** How many scans have got as far as reading the photo. */
+    count: () => requests,
     hold() {
       holding = true;
     },
@@ -268,7 +295,10 @@ export async function controlScans(page: Page) {
       holding = false;
       held.splice(0).forEach((send) => send());
     },
-    /** What scans say from now on, or undefined for the real reply. */
+    /**
+     * What scans find from now on (also held ones), or undefined for what the
+     * fixture has. "crash" makes them fail unexpectedly.
+     */
     setAnswer(result: unknown) {
       answer = result;
     },
@@ -276,8 +306,43 @@ export async function controlScans(page: Page) {
 }
 
 /**
+ * Cuts the page's connection to the backend, and brings it back. Takes over the
+ * page's socket, so a page can't use controlUpdates as well.
+ */
+export async function controlConnection(page: Page) {
+  let isCut = false;
+  const open = new Set<{ page: WebSocketRoute; server: WebSocketRoute }>();
+  await page.routeWebSocket(/\/sync$/, (ws) => {
+    if (isCut) {
+      ws.close();
+      return;
+    }
+    open.add({ page: ws, server: ws.connectToServer() });
+  });
+  const banner = page.getByText(/^(Reconnecting\.\.\.|Connection lost)$/);
+  return {
+    async cut() {
+      isCut = true;
+      for (const socket of open) {
+        await socket.server.close();
+        await socket.page.close();
+      }
+      open.clear();
+      await expect(banner).toBeVisible();
+    },
+    async restore() {
+      await expect(banner).toBeVisible(); // Still cut
+      isCut = false;
+      // The page waits longer after each failed try
+      await expect(banner).toHaveCount(0, { timeout: 20_000 });
+    },
+  };
+}
+
+/**
  * Lets a page's live updates be held back, so its screen still shows a spot or a
- * person that is already gone. Call before opening the bill.
+ * person that is already gone. Call before opening the bill. Takes over the page's
+ * socket, so a page can't use controlConnection as well.
  */
 export async function controlUpdates(page: Page) {
   let holding = false;

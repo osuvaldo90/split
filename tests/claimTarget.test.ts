@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Doc, Id } from "../convex/_generated/dataModel";
-import { findClaimTarget } from "../src/lib/claimTarget";
+import { areItemsReplaced, findClaimTarget } from "../src/lib/claimTarget";
 
 const id = (name: string) => name as Id<"participants">;
 const person = (name: string, tookSpots?: string[]) =>
@@ -42,5 +42,28 @@ describe("findClaimTarget", () => {
       null,
     );
     expect(target(people, items, null)).toBeNull();
+  });
+});
+
+describe("areItemsReplaced", () => {
+  const items = (...names: string[]) =>
+    names.map((name) => ({ _id: name as Id<"items"> }));
+
+  it("is true when none of the items is left and there are others", () => {
+    expect(areItemsReplaced(items("a"), items("b"))).toBe(true);
+    expect(areItemsReplaced(items("a", "b"), items("c", "d", "e"))).toBe(true);
+  });
+
+  it("is false when items are added, edited or deleted", () => {
+    expect(areItemsReplaced(items("a"), items("a", "b"))).toBe(false);
+    expect(areItemsReplaced(items("a", "b"), items("a", "b"))).toBe(false);
+    expect(areItemsReplaced(items("a", "b"), items("b"))).toBe(false);
+    expect(areItemsReplaced(items("a"), items())).toBe(false);
+  });
+
+  it("is false for the first items, and while loading", () => {
+    expect(areItemsReplaced(items(), items("a"))).toBe(false);
+    expect(areItemsReplaced(undefined, items("a"))).toBe(false);
+    expect(areItemsReplaced(items("a"), undefined)).toBe(false);
   });
 });

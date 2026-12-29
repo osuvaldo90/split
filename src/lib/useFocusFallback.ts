@@ -14,9 +14,9 @@ const TARGETS: Record<string, string[]> = {
 
 /**
  * Keeps keyboard focus on the screen when the part of `rootRef` it is in folds
- * or closes, or when the scan card's buttons go off, instead of dropping it back
- * to the top of the page. Leaves focus alone if it has moved anywhere else in
- * the meantime.
+ * or closes, or when the photo buttons go off, instead of dropping it back to the
+ * top of the page. Leaves focus alone if it has moved anywhere else in the
+ * meantime.
  */
 export function useFocusFallback(rootRef: RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -54,10 +54,10 @@ export function useFocusFallback(rootRef: RefObject<HTMLElement | null>) {
       const canKeepFocus =
         lastElement.isConnected &&
         !(
-          region === "scan" &&
-          (lastElement.matches(":disabled") ||
-            lastElement.dataset.focusTarget === "scan-card")
-        );
+          (region === "scan" || region === "receipt") &&
+          lastElement.matches(":disabled")
+        ) &&
+        lastElement.dataset.focusTarget !== "scan-card";
       if (canKeepFocus) return;
       // A button that just went off can still count as focused
       const active = document.activeElement;

@@ -20,3 +20,16 @@ export function findClaimTarget(
   if (!target || target._id === hostId || items.length === 0) return "ended";
   return target;
 }
+
+/**
+ * Whether a scan has put other items in the place of these: none of them is
+ * left, and there are new ones.
+ */
+export function areItemsReplaced(
+  before: Pick<Doc<"items">, "_id">[] | undefined,
+  after: Pick<Doc<"items">, "_id">[] | undefined,
+): boolean {
+  if (!before?.length || !after?.length) return false;
+  const idsBefore = new Set(before.map((item) => item._id));
+  return !after.some((item) => idsBefore.has(item._id));
+}

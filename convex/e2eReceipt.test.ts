@@ -4,8 +4,10 @@ import { readFileSync } from "node:fs";
 import {
   E2E_RECEIPT_FIXTURE_SHA256,
   E2E_RECEIPT_RESULT,
+  E2E_TRAILER_MARK,
   isLocalDeploymentUrl,
   shouldMockReceiptScan,
+  splitE2EPhoto,
 } from "./e2eReceipt";
 
 const OTHER_SHA256 = "0".repeat(64);
@@ -82,5 +84,41 @@ describe("E2E receipt fixture", () => {
     );
     expect(itemsCents).toBe(cents(E2E_RECEIPT_RESULT.subtotal));
     expect(itemsCents + feesCents).toBe(cents(E2E_RECEIPT_RESULT.total));
+  });
+});
+
+describe("splitE2EPhoto", () => {
+  const fixture = new Uint8Array(readFileSync("e2e/fixtures/receipt.png"));
+  const withTrailer = (url: string) =>
+    new Uint8Array(
+      Buffer.concat([fixture, Buffer.from(E2E_TRAILER_MARK + url)]),
+    );
+
+  it("takes a localhost URL off the end of the fixture", () => {
+    const url = "http://127.0.0.1:40123/scan";
+    const { image, resultUrl } = splitE2EPhoto(withTrailer(url));
+    expect(resultUrl).toBe(url);
+    expect(createHash("sha256").update(image).digest("hex")).toBe(
+      E2E_RECEIPT_FIXTURE_SHA256,
+    );
+  });
+
+  it("leaves a photo without a trailer alone", () => {
+    for (const photo of [fixture, new Uint8Array([1, 2, 3])]) {
+      expect(splitE2EPhoto(photo)).toEqual({ image: photo, resultUrl: null });
+    }
+  });
+
+  it("doesn't accept any other URL, so the photo is scanned for real", () => {
+    for (const url of [
+      "https://example.com/scan",
+      "http://localhost.evil",
+      "",
+    ]) {
+      const photo = withTrailer(url);
+      const { image, resultUrl } = splitE2EPhoto(photo);
+      expect(resultUrl).toBeNull();
+      expect(image).toEqual(photo);
+    }
   });
 });

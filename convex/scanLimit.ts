@@ -1,11 +1,12 @@
 // convex/scanLimit.ts
 // Receipt scanning has a daily limit: one for the whole app and one per bill.
 //
-// parseReceipt calls `reserve` right before each scan. Checking the limits and
+// actions/parseReceipt.ts calls `reserve` right before it asks Claude to read a
+// photo. Checking the limits and
 // counting the scan happen in one mutation, so scans that start at the same
 // time are counted one after the other. A scan stays counted if it fails.
 
-import { ConvexError, v } from "convex/values";
+import { v } from "convex/values";
 import { internalMutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -17,7 +18,7 @@ export const DEFAULT_DAILY_LIMIT = 100;
 /** Scans per day for one bill: enough for a few retakes. */
 export const BILL_DAILY_LIMIT = 10;
 
-const DAY_MS = 24 * HOUR_MS;
+export const DAY_MS = 24 * HOUR_MS;
 // Counts start over at 10:00 UTC, when it's night or early morning across the
 // US (5am EST / 6am EDT, 2am PST / 3am PDT), so never in the middle of dinner.
 const DAY_START_OFFSET_MS = 10 * HOUR_MS;
@@ -49,7 +50,8 @@ export function parseDailyLimit(value: string | undefined): number {
 
 export type ScanReservation =
   | { allowed: true }
-  | { allowed: false; reason: "daily_limit" | "bill_limit" };
+  // "over": a newer scan has replaced this one, or the backstop has ended it
+  | { allowed: false; reason: "daily_limit" | "bill_limit" | "over" };
 
 type Counter = Pick<
   Doc<"scanCounts">,
@@ -128,31 +130,19 @@ async function sendDueAlert(
 }
 
 /**
- * Check that this scan can go ahead and count it. The caller must be the
- * bill's host and the photo the one saved on the bill. Reaching a limit is an
- * expected result, so it's returned, not thrown, and isn't counted.
+ * Check that this scan can go ahead and count it. Whoever started it was
+ * checked then (receiptScans.ts); here it must still be the bill's current,
+ * running scan. Reaching a limit is an expected result, so it's returned, not
+ * thrown, and isn't counted.
  */
 export const reserve = internalMutation({
-  args: {
-    sessionId: v.id("sessions"),
-    participantId: v.id("participants"),
-    storageId: v.id("_storage"),
-  },
+  args: { scanId: v.id("receiptScans") },
   handler: async (ctx, args): Promise<ScanReservation> => {
-    const participant = await ctx.db.get(args.participantId);
-    if (!participant || !participant.isHost) {
-      throw new ConvexError("Only the host can scan the receipt");
+    const scan = await ctx.db.get(args.scanId);
+    if (scan?.state.status !== "running") {
+      return { allowed: false, reason: "over" };
     }
-    if (participant.sessionId !== args.sessionId) {
-      throw new ConvexError("Participant not in this session");
-    }
-    const session = await ctx.db.get(args.sessionId);
-    if (!session) {
-      throw new ConvexError("Session not found");
-    }
-    if (session.receiptImageId !== args.storageId) {
-      throw new ConvexError("Receipt image not found for this session");
-    }
+    const { sessionId } = scan;
 
     const dayStart = scanDayStart(Date.now());
     const limit = parseDailyLimit(process.env.SCAN_DAILY_LIMIT);
@@ -167,12 +157,12 @@ export const reserve = internalMutation({
       return { allowed: false, reason: "daily_limit" };
     }
 
-    const bill = await getCounter(ctx, args.sessionId, dayStart);
+    const bill = await getCounter(ctx, sessionId, dayStart);
     if (bill.today.count >= BILL_DAILY_LIMIT) {
       return { allowed: false, reason: "bill_limit" };
     }
 
-    await saveCounter(ctx, args.sessionId, bill.id, {
+    await saveCounter(ctx, sessionId, bill.id, {
       ...bill.today,
       count: bill.today.count + 1,
     });
