@@ -11,6 +11,7 @@ import {
   expectFolded,
   expectGuestLine,
   expectScanCard,
+  expectWholeInWideFont,
   item,
   join,
   nameInput,
@@ -48,7 +49,11 @@ test.describe("Folding the top of the Items tab", () => {
 
     await expectFolded(guest);
     await expectFolded(host);
+    await expect(peopleButton(host)).toHaveText(/2 people\s*Claim for others/);
+    await openPeople(host);
     await expect(peopleButton(host)).toHaveText(/2 people\s*Dana, Maya/);
+    await peopleButton(host).click();
+    await expectFolded(host);
     await expect(receiptButton(host)).toHaveText(/Receipt\s*Tap to scan/);
     await expect(receiptButton(host)).toHaveAttribute("aria-expanded", "false");
 
@@ -548,18 +553,19 @@ test.describe("The folded row's buttons", () => {
     );
     expect(people!.width).toBeCloseTo(receipt!.width, 0);
 
-    // On a 360px phone the second lines are whole too
+    // The second lines are whole too
     await addPerson(host, "Jules");
     await openReceipt(host);
     await rescan(host, RECEIPT_FIXTURE);
     await expect(receiptButton(host)).toContainText("View or rescan");
-    await host.setViewportSize({ width: 360, height: 640 });
-    for (const text of ["1 not joined yet", "View or rescan"]) {
-      expect(
-        await topRow(host)
-          .getByText(text)
-          .evaluate((el) => el.scrollWidth <= el.clientWidth),
-      ).toBe(true);
+    for (const width of [320, 360, 390]) {
+      await host.setViewportSize({ width, height: 640 });
+      await expectWholeInWideFont(host, "Claim for others");
+      await expectWholeInWideFont(host, "View or rescan");
+      await openPeople(host);
+      await expectWholeInWideFont(host, "1 not joined yet");
+      await peopleButton(host).click();
+      await expectFolded(host);
     }
   });
 

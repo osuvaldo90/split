@@ -1,6 +1,6 @@
 import { query, mutation } from "./functions";
 import { ConvexError, v } from "convex/values";
-import { Id } from "./_generated/dataModel";
+import { Doc, Id } from "./_generated/dataModel";
 import {
   calculateBill,
   calculateItemShare,
@@ -8,6 +8,7 @@ import {
   splitBill,
   withLegacyFees,
 } from "./calculations";
+import { findClaimMaker } from "./claimMaker";
 import { SPOT_GONE_MESSAGE, validateName } from "./validation";
 
 // List all participants in a session
@@ -101,8 +102,8 @@ export const join = mutation({
 });
 
 // Someone who already joined (e.g. under another name) takes over a placeholder
-// the host added for them: its claims become theirs and it is deleted. They
-// keep their own name.
+// the host added for them: its claims become theirs (still saying who made
+// them) and it is deleted. They keep their own name.
 export const takeOverPlaceholder = mutation({
   args: {
     placeholderId: v.id("participants"),
@@ -143,6 +144,11 @@ export const takeOverPlaceholder = mutation({
         await ctx.db.patch(claim._id, { participantId: caller._id });
       }
     }
+    // In the same update as the spot going, so a host who is claiming for the
+    // spot can switch to the caller at once
+    await ctx.db.patch(caller._id, {
+      tookSpotIds: [...(caller.tookSpotIds ?? []), placeholder._id],
+    });
     await ctx.db.delete(placeholder._id);
   },
 });
@@ -311,11 +317,11 @@ export const getTotals = query({
       .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
       .collect();
 
-    // 2. Build claim map: itemId -> array of participantIds
-    const claimsByItem = new Map<Id<"items">, Id<"participants">[]>();
+    // 2. Build claim map: itemId -> its claims
+    const claimsByItem = new Map<Id<"items">, Doc<"claims">[]>();
     for (const claim of claims) {
       const existing = claimsByItem.get(claim.itemId) || [];
-      existing.push(claim.participantId);
+      existing.push(claim);
       claimsByItem.set(claim.itemId, existing);
     }
 
@@ -326,6 +332,7 @@ export const getTotals = query({
       sharePrice: number;
       claimCount: number;
       sharedWith: string[]; // Names of the other claimants
+      claimedBy?: string; // Name of whoever claimed it for them
     };
 
     const participantData = new Map<
@@ -352,7 +359,8 @@ export const getTotals = query({
 
     // Process each item
     for (const item of items) {
-      const claimants = claimsByItem.get(item._id) || [];
+      const itemClaims = claimsByItem.get(item._id) || [];
+      const claimants = itemClaims.map((c) => c.participantId);
       const itemTotal = item.price * item.quantity;
 
       if (claimants.length === 0) {
@@ -375,6 +383,7 @@ export const getTotals = query({
         const data = participantData.get(participantId);
 
         if (data) {
+          const maker = findClaimMaker(itemClaims[i], participants);
           data.subtotal += sharePrice;
           data.itemCount += 1 / claimants.length;
           data.claimedItems.push({
@@ -387,6 +396,7 @@ export const getTotals = query({
                 (p) => p._id !== participantId && claimants.includes(p._id),
               )
               .map((p) => p.name),
+            ...(maker && { claimedBy: maker.name }),
           });
         }
       }

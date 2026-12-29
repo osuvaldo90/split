@@ -15,6 +15,8 @@ sessions
   |     |-- name
   |     |-- isHost (boolean)
   |     |-- joinedAt
+  |     |-- addedByHost (hasn't joined yet)
+  |     |-- tookSpotIds (spots they took over after joining)
   |
   +-- items (by sessionId)
   |     |-- name
@@ -22,6 +24,7 @@ sessions
   |     |-- quantity
   |
   +-- claims (by sessionId, itemId, participantId)
+        |-- claimedBy (who made it, if someone else)
         Links participants to items they're paying for
 ```
 
@@ -45,6 +48,8 @@ const shares = calculateItemShare(1000, 3); // [334, 333, 333]
 - First N claimants get the extra cents when division is uneven
 - Unclaimed items keep the bill from being final on Totals but don't block the flow
 - Claims stored as separate records (not an array) for efficient queries
+- The host can claim and unclaim for anyone on the bill, joined or not. `claimedBy` is saved only then, so the person can be told who did it; claiming an item the person already has changes nothing
+- Someone who joined can take over a spot the host added: its claims move to them, and `tookSpotIds` links the deleted spot to them, so a host who is claiming for the spot carries on with them
 
 ### Real-time Sync (Convex)
 
@@ -143,7 +148,8 @@ Receipt scanning has a daily limit for the whole app and for each bill, counted 
 - **Session codes** are the access control boundary (6-char alphanumeric)
 - **Authorization** checked in mutations:
   - Host-only: delete session, scan receipts, update totals via receipt
-  - All participants: claim/unclaim items, edit items
+  - All participants: claim/unclaim items for themselves, edit items
+  - Only the host claims/unclaims for others, on their own bill
 - **Input validation** with bounds:
   - Names: 100 chars max
   - Item names: 200 chars max

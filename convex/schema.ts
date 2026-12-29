@@ -49,8 +49,12 @@ export default defineSchema({
     // True while this is a placeholder the host added by name. A joiner who
     // picks it (or types the same name) takes it over: it gets their spelling
     // of the name and the flag is cleared. Someone who already joined can take
-    // it over too: they get its claims and it is deleted.
+    // it over too: they get its claims and it is deleted. Before and after, the
+    // host can claim items for them.
     addedByHost: v.optional(v.boolean()),
+    // The placeholders (now deleted) that they took over after joining, so that
+    // a host who is claiming for one carries on with whoever took it
+    tookSpotIds: v.optional(v.array(v.id("participants"))),
   }).index("by_session", ["sessionId"]), // List participants in a session
 
   // Items are line items from the receipt
@@ -65,7 +69,10 @@ export default defineSchema({
   claims: defineTable({
     sessionId: v.id("sessions"), // Denormalized for efficient queries
     itemId: v.id("items"),
-    participantId: v.id("participants"),
+    participantId: v.id("participants"), // Who the claim is for
+    // Who made it, if that was someone else (the host). Missing for claims
+    // people make themselves, and for all claims from before this was saved.
+    claimedBy: v.optional(v.id("participants")),
   })
     .index("by_session", ["sessionId"]) // All claims in a session
     .index("by_item", ["itemId"]) // Who claimed this item?

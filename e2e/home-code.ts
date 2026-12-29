@@ -23,32 +23,3 @@ export async function goToBillByCode(page: Page, code: string, host: string) {
   await goToBillButton(page).click();
   await expect(page).toHaveURL(`/bill/${code}/items`);
 }
-
-/**
- * Lets a page's live updates be held back, so its screen keeps showing what it
- * had. Call before opening the page.
- */
-export async function controlUpdates(page: Page) {
-  let holding = false;
-  const held: (() => void)[] = [];
-  await page.routeWebSocket(/\/sync$/, (ws) => {
-    const server = ws.connectToServer();
-    server.onMessage((message) => {
-      if (holding && JSON.parse(String(message)).type === "Transition") {
-        held.push(() => ws.send(message));
-      } else {
-        ws.send(message);
-      }
-    });
-  });
-  return {
-    hold() {
-      holding = true;
-    },
-    release() {
-      holding = false;
-      held.splice(0).forEach((send) => send());
-    },
-    heldCount: () => held.length,
-  };
-}

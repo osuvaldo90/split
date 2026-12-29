@@ -12,6 +12,7 @@ import type * as actions_modelHealth from "../actions/modelHealth.js";
 import type * as actions_parseReceipt from "../actions/parseReceipt.js";
 import type * as alerts from "../alerts.js";
 import type * as calculations from "../calculations.js";
+import type * as claimMaker from "../claimMaker.js";
 import type * as claims from "../claims.js";
 import type * as crons from "../crons.js";
 import type * as e2eReceipt from "../e2eReceipt.js";
@@ -39,6 +40,7 @@ declare const fullApi: ApiFromModules<{
   "actions/parseReceipt": typeof actions_parseReceipt;
   alerts: typeof alerts;
   calculations: typeof calculations;
+  claimMaker: typeof claimMaker;
   claims: typeof claims;
   crons: typeof crons;
   e2eReceipt: typeof e2eReceipt;

@@ -1,13 +1,17 @@
-import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useParams, Link, Outlet, useNavigate } from "react-router";
 import { useQuery } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import { withLegacyFees } from "../../convex/calculations";
 import JoinGate from "../components/JoinGate";
-import JoinToast from "../components/JoinToast";
+import BillToast, {
+  ClaimedMessage,
+  JoinedMessage,
+} from "../components/BillToast";
 import QrCodeButton from "../components/QrCodeButton";
 import TabNavigation from "../components/TabNavigation";
+import { useBillToasts } from "../lib/billToasts";
 import { useReceiptScan, type ReceiptScan } from "../lib/useReceiptScan";
 import { getStoredParticipant, clearParticipant } from "../lib/sessionStorage";
 import {
@@ -139,7 +143,7 @@ export default function Session() {
   const [copied, setCopied] = useState(false);
 
   // Height of the sticky header, so content pinned below it (the Items tab's
-  // "Claiming for" banner) can use top: var(--session-header-height)
+  // "Claiming for" bar) can use top: var(--session-header-height)
   const [headerHeight, setHeaderHeight] = useState<number | null>(null);
   const headerRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
@@ -150,13 +154,14 @@ export default function Session() {
     return () => observer.disconnect();
   }, []);
 
-  // Track join notifications
-  const [joinToasts, setJoinToasts] = useState<
-    Array<{ id: string; name: string }>
-  >([]);
-  const mountTimeRef = useRef(Date.now());
-  // Participant ID -> still a host-added placeholder, from the last update
-  const previousParticipantsRef = useRef<Map<string, boolean>>(new Map());
+  // Pop-ups, on any tab: who joined, and what the host claimed for the viewer
+  const { toast, dismiss: dismissToast } = useBillToasts({
+    sessionId: session?._id,
+    participants,
+    items,
+    claims,
+    viewerId: currentParticipantId,
+  });
 
   // Calculate unclaimed count for tab badge
   const unclaimedCount = useMemo(() => {
@@ -170,39 +175,6 @@ export default function Session() {
     if (!items) return 0;
     return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   }, [items]);
-
-  // Detect new participants who joined after page load
-  useEffect(() => {
-    if (!participants) return;
-
-    const prev = previousParticipantsRef.current;
-
-    // Find new participants (not in previous set and joined after mount).
-    // People the host adds haven't joined yet, so they get no toast; they
-    // get one when someone takes their spot by joining.
-    const newParticipants = participants.filter(
-      (p) =>
-        prev.size > 0 && // Skip initial load
-        p.addedByHost !== true &&
-        (prev.has(p._id)
-          ? prev.get(p._id) === true
-          : p.joinedAt > mountTimeRef.current),
-    );
-
-    // Queue toasts for new participants
-    if (newParticipants.length > 0) {
-      const newToasts = newParticipants.map((p) => ({
-        id: p._id,
-        name: p.name,
-      }));
-      setJoinToasts((prev) => [...prev, ...newToasts]);
-    }
-
-    // Update ref for next comparison
-    previousParticipantsRef.current = new Map(
-      participants.map((p) => [p._id, p.addedByHost === true]),
-    );
-  }, [participants]);
 
   // Loading state
   if (session === undefined) {
@@ -265,11 +237,6 @@ export default function Session() {
     );
   }
 
-  // Handle dismissing a join toast
-  function handleDismissToast(id: string) {
-    setJoinToasts((prev) => prev.filter((t) => t.id !== id));
-  }
-
   // Handle copying session code to clipboard
   async function handleCopyCode() {
     try {
@@ -292,14 +259,19 @@ export default function Session() {
           : undefined
       }
     >
-      {/* Join notifications */}
-      {joinToasts.slice(0, 1).map((toast) => (
-        <JoinToast
-          key={toast.id}
-          name={toast.name}
-          onDismiss={() => handleDismissToast(toast.id)}
-        />
-      ))}
+      {toast && (
+        <BillToast
+          key={toast.key}
+          updates={toast.updates}
+          onDismiss={dismissToast}
+        >
+          {toast.kind === "joined" ? (
+            <JoinedMessage name={toast.name} />
+          ) : (
+            <ClaimedMessage maker={toast.maker} itemNames={toast.itemNames} />
+          )}
+        </BillToast>
+      )}
 
       {/* Session Header */}
       <div

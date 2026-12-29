@@ -1,12 +1,15 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useOutletContext } from "react-router";
 import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { useFocusFallback } from "../lib/useFocusFallback";
+import { findClaimTarget } from "../lib/claimTarget";
 import { splitScanError, type ReceiptScanState } from "../lib/useReceiptScan";
 import { Id } from "../../convex/_generated/dataModel";
 import ReceiptCapture, { type PhotoSource } from "../components/ReceiptCapture";
 import ScanCard from "../components/ScanCard";
+import ClaimBar from "../components/ClaimBar";
 import ClaimableItem from "../components/ClaimableItem";
 import ReceiptImageViewer from "../components/ReceiptImageViewer";
 import ParticipantsList, {
@@ -43,17 +46,44 @@ export default function Items() {
 
   const [showReceiptImage, setShowReceiptImage] = useState(false);
 
-  // Host's "Claim for" mode: item taps claim for this person (someone the
-  // host added who hasn't joined yet). It ends by itself when they are
-  // removed or someone takes over their spot, and when leaving this tab.
+  // Host's "Claim for" mode: item taps claim for this person, who may have
+  // joined or not. Whoever takes their spot takes their place here. It ends
+  // with Done, when leaving this tab, and by itself when they are removed or
+  // the last item goes.
   const [claimingForId, setClaimingForId] = useState<Id<"participants"> | null>(
     null,
   );
-  const claimingFor = isHost
-    ? (participants?.find(
-        (p) => p._id === claimingForId && p.addedByHost === true,
-      ) ?? null)
-    : null;
+  const [timesEndedByItself, setTimesEndedByItself] = useState(0);
+  const claimTarget =
+    claimingForId &&
+    findClaimTarget(claimingForId, currentParticipantId, participants, items);
+  if (claimTarget === "ended") {
+    setClaimingForId(null);
+    setTimesEndedByItself(timesEndedByItself + 1);
+  } else if (claimTarget && claimTarget._id !== claimingForId) {
+    setClaimingForId(claimTarget._id);
+  }
+  const claimingFor = claimTarget === "ended" ? null : claimTarget;
+  // Who a tap on an item is for. While someone is chosen, never the host.
+  const actingParticipantId = claimingForId
+    ? (claimingFor?._id ?? null)
+    : currentParticipantId;
+
+  // When the mode ends by itself, a tap can already be on its way, meant for
+  // the person it was for. Taps that start before this time do nothing.
+  const ignoreTapsBeforeRef = useRef(0);
+  const pressStartRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (timesEndedByItself > 0) {
+      ignoreTapsBeforeRef.current = performance.now() + 1000;
+    }
+  }, [timesEndedByItself]);
+
+  function isTapTooLate() {
+    const start = pressStartRef.current ?? performance.now();
+    pressStartRef.current = null;
+    return start < ignoreTapsBeforeRef.current;
+  }
 
   // Everyone, in the order they are shown
   const people = useMemo(
@@ -145,6 +175,22 @@ export default function Items() {
   function handleClaimingForChange(id: Id<"participants"> | null) {
     setClaimingForId(id);
     if (id) setPeopleFold("folded");
+  }
+
+  // To pick someone else, from anywhere in the list
+  function handleChangePerson() {
+    // Rendered right away, so there is a name to focus
+    flushSync(() => {
+      setPeopleFold("open");
+      setReceiptOpen(false);
+    });
+    const isMotionReduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    window.scrollTo({ top: 0, behavior: isMotionReduced ? "auto" : "smooth" });
+    rootRef.current
+      ?.querySelector<HTMLElement>(`#${PEOPLE_PART_ID} [aria-pressed="true"]`)
+      ?.focus({ preventScroll: true });
   }
 
   function handlePick(source: PhotoSource) {
@@ -257,6 +303,7 @@ export default function Items() {
               participants={people}
               currentParticipantId={currentParticipantId}
               isHost={isHost}
+              hasItems={hasItems}
               claimingForId={claimingFor?._id ?? null}
               onClaimingForChange={handleClaimingForChange}
               onHoldChange={setPeopleHold}
@@ -378,6 +425,12 @@ export default function Items() {
           )}
         </div>
 
+        <ClaimBar
+          name={claimingFor?.name ?? null}
+          onChange={handleChangePerson}
+          onDone={() => setClaimingForId(null)}
+        />
+
         {/* Items list */}
         <div className="mb-3">
           <div className="flex flex-row justify-between">
@@ -388,33 +441,6 @@ export default function Items() {
               {session.merchant ? session.merchant : null}
             </div>
           </div>
-          {/* Claim-for banner, pinned below the sticky header while the
-              item list scrolls */}
-          {claimingFor && (
-            <div className="sticky top-[var(--session-header-height,84px)] z-[5] -mx-4 px-4 pt-1 pb-2 bg-white">
-              <div
-                role="status"
-                data-testid="claim-for-banner"
-                className="flex items-center gap-2 p-3 bg-blue-500 text-white rounded-lg shadow-md"
-              >
-                <p className="flex-1 min-w-0 text-sm">
-                  <span className="block truncate font-semibold">
-                    Claiming for {claimingFor.name}
-                  </span>
-                  <span className="block break-words text-blue-100">
-                    Tap items to claim them for {claimingFor.name}.
-                  </span>
-                </p>
-                <button
-                  onClick={() => setClaimingForId(null)}
-                  data-focus-region="people"
-                  className="shrink-0 min-h-[44px] px-4 py-2 text-sm font-semibold text-blue-600 bg-white rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors"
-                >
-                  Done
-                </button>
-              </div>
-            </div>
-          )}
           {isEmpty && isHost && (
             <ScanCard
               scan={scan}
@@ -429,7 +455,15 @@ export default function Items() {
               The host can scan the receipt. You can also add items below.
             </p>
           )}
-          <div className="space-y-1">
+          <div
+            className="space-y-1"
+            onPointerDownCapture={() => {
+              pressStartRef.current = performance.now();
+            }}
+            onPointerCancelCapture={() => {
+              pressStartRef.current = null;
+            }}
+          >
             {items?.map((item) => (
               <ClaimableItem
                 key={item._id}
@@ -437,8 +471,9 @@ export default function Items() {
                 claims={(claims ?? []).filter((c) => c.itemId === item._id)}
                 participants={participants ?? []}
                 currentParticipantId={currentParticipantId}
-                isHost={isHost}
-                claimingFor={claimingFor}
+                actingParticipantId={actingParticipantId}
+                claimingForName={claimingFor?.name}
+                isTapTooLate={isTapTooLate}
               />
             ))}
           </div>
@@ -456,7 +491,7 @@ export default function Items() {
               claims={[]}
               participants={participants ?? []}
               currentParticipantId={currentParticipantId}
-              isHost={isHost}
+              actingParticipantId={null}
               isDraft={true}
               onDraftSave={handleDraftSave}
               onDraftCancel={handleDraftCancel}

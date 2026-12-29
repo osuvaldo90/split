@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
+import { findClaimMaker } from "../../convex/claimMaker";
 
 type ItemType = Doc<"items">;
 type DraftItemType = Omit<ItemType, "_creationTime">;
@@ -11,9 +12,13 @@ interface ClaimableItemProps {
   claims: Doc<"claims">[];
   participants: Doc<"participants">[];
   currentParticipantId: Id<"participants"> | null;
-  isHost: boolean;
-  // Host's "Claim for" mode: taps claim/unclaim for this person instead
-  claimingFor?: { _id: Id<"participants">; name: string } | null;
+  // Who a tap claims and unclaims for: the current user, or the person the host
+  // is claiming for. Null when a tap should do nothing.
+  actingParticipantId: Id<"participants"> | null;
+  // Set while the host is claiming for someone
+  claimingForName?: string;
+  // Whether a tap was meant for someone the host is no longer claiming for
+  isTapTooLate?: () => boolean;
   // Draft mode props - item is local only, not in DB yet
   isDraft?: boolean;
   onDraftSave?: (name: string, price: number, quantity: number) => void;
@@ -26,18 +31,15 @@ export default function ClaimableItem({
   claims,
   participants,
   currentParticipantId,
-  isHost,
-  claimingFor = null,
+  actingParticipantId,
+  claimingForName,
+  isTapTooLate,
   isDraft = false,
   onDraftSave,
   onDraftCancel,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   onDraftChange: _onDraftChange,
 }: ClaimableItemProps) {
-  // Who a tap claims for: the current user, or the person the host is
-  // claiming for
-  const actingParticipantId = claimingFor?._id ?? currentParticipantId;
-
   // Check if that person has claimed this item
   const hasClaimed = actingParticipantId
     ? claims.some((c) => c.participantId === actingParticipantId)
@@ -82,7 +84,6 @@ export default function ClaimableItem({
   const removeItem = useMutation(api.items.remove);
   const claimItem = useMutation(api.claims.claim);
   const unclaimItem = useMutation(api.claims.unclaim);
-  const unclaimByHost = useMutation(api.claims.unclaimByHost);
 
   // Get claimer names
   const claimerNames = claims
@@ -96,6 +97,7 @@ export default function ClaimableItem({
   function handleTap() {
     if (!currentParticipantId || !actingParticipantId || isEditing || isDraft)
       return;
+    if (isTapTooLate?.()) return;
 
     if (hasClaimed) {
       unclaimItem({
@@ -116,19 +118,6 @@ export default function ClaimableItem({
   function handleEdit(e: React.MouseEvent) {
     e.stopPropagation(); // Prevent claim toggle
     setIsEditing(true);
-  }
-
-  function handleHostUnclaim(
-    e: React.MouseEvent,
-    participantId: Id<"participants">,
-  ) {
-    e.stopPropagation(); // Prevent claim toggle
-    if (!currentParticipantId) return;
-    unclaimByHost({
-      itemId: item._id,
-      participantId,
-      hostParticipantId: currentParticipantId,
-    });
   }
 
   function handleCancel() {
@@ -273,6 +262,10 @@ export default function ClaimableItem({
   const canClaim = currentParticipantId !== null;
   const isUnclaimed = claimerNames.length === 0;
 
+  // Whoever claimed this for the current user, if they didn't themselves
+  const ownClaim = claims.find((c) => c.participantId === currentParticipantId);
+  const maker = ownClaim && findClaimMaker(ownClaim, participants);
+
   return (
     <div
       onClick={canClaim ? handleTap : undefined}
@@ -339,30 +332,19 @@ export default function ClaimableItem({
                 <span className="truncate" title={name}>
                   {name}
                 </span>
-                {isHost && (
-                  <button
-                    onClick={(e) => handleHostUnclaim(e, c.participantId)}
-                    className="shrink-0 hover:bg-gray-300 rounded-full p-0.5 -mr-1 transition-colors"
-                    aria-label={`Remove ${name}'s claim`}
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      className="h-3 w-3"
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  </button>
-                )}
               </span>
             );
           })}
         </div>
+      )}
+
+      {maker && (
+        <p className="mt-2 text-sm text-gray-700 break-words">
+          <span className="font-semibold">
+            {maker.name} claimed this for you.
+          </span>{" "}
+          Tap to undo.
+        </p>
       )}
 
       {/* Split hint: always on its own line below the claimer chips */}
@@ -382,8 +364,8 @@ export default function ClaimableItem({
             />
           </svg>
           <span className="min-w-0 break-words">
-            {claimingFor
-              ? `Tap to split with ${claimingFor.name}`
+            {claimingForName
+              ? `Tap to split with ${claimingForName}`
               : "Tap to split"}
           </span>
         </div>
@@ -410,8 +392,8 @@ export default function ClaimableItem({
           <span className="min-w-0 break-words">
             {!canClaim
               ? "Join to claim items"
-              : claimingFor
-                ? `Tap to claim for ${claimingFor.name}`
+              : claimingForName
+                ? `Tap to claim for ${claimingForName}`
                 : "Tap to claim"}
           </span>
         </div>

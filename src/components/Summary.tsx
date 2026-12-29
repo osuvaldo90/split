@@ -148,7 +148,7 @@ export default function Summary() {
             </button>
             {showYourItems && (
               <div className="mt-2 pt-3 border-t border-blue-200">
-                <ItemList person={you} />
+                <ItemList person={you} isYou />
               </div>
             )}
           </>
@@ -276,7 +276,13 @@ function ExtraRows({ person, totals }: { person: Person; totals: Totals }) {
   );
 }
 
-function ItemList({ person }: { person: Person }) {
+function ItemList({
+  person,
+  isYou = false,
+}: {
+  person: Person;
+  isYou?: boolean;
+}) {
   return (
     <ul className="space-y-2">
       {person.claimedItems.map((item) => (
@@ -286,6 +292,11 @@ function ItemList({ person }: { person: Person }) {
             {item.sharedWith.length > 0 && (
               <p className="text-xs text-gray-600">
                 split with {item.sharedWith.join(", ")}
+              </p>
+            )}
+            {isYou && item.claimedBy && (
+              <p className="text-xs text-gray-600">
+                {item.claimedBy} claimed this for you
               </p>
             )}
           </div>
