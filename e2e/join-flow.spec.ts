@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
-import { expectPeople, openPeople } from "./items-top";
+import { test, expect, type Page } from "@playwright/test";
+import { chip, expectPeople, join, openPeople, startBill } from "./items-top";
 import { goToBillByCode } from "./home-code";
 
 test.describe("Join Flow", () => {
@@ -244,6 +244,113 @@ test.describe("Join Flow", () => {
     } finally {
       await hostContext.close();
       await guestContext.close();
+    }
+  });
+});
+
+test.describe("Joining again after the answer got lost", () => {
+  const taken = (page: Page) => page.getByText("That name is already taken");
+
+  /** The page's joins reach the server, but it never hears back about them. */
+  async function loseJoinAnswers(page: Page) {
+    let losing = true;
+    await page.routeWebSocket(/\/sync$/, (ws) => {
+      const server = ws.connectToServer();
+      let sentJoin = false;
+      ws.onMessage((message) => {
+        if (losing && String(message).includes("participants:join")) {
+          sentJoin = true;
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        if (!sentJoin) ws.send(message);
+      });
+    });
+    return () => {
+      losing = false;
+    };
+  }
+
+  test("E2E-107: after a reload, joining with the same name works", async ({
+    browser,
+  }) => {
+    const contexts = await Promise.all(
+      [0, 1, 2].map(() => browser.newContext()),
+    );
+    try {
+      const [host, guest, other] = await Promise.all(
+        contexts.map((context) => context.newPage()),
+      );
+      const code = await startBill(host);
+      const stopLosing = await loseJoinAnswers(guest);
+      await guest.goto(`/bill/${code}`);
+      await guest.fill("input#join-name", "Sam");
+      await guest.click('button:has-text("Join Bill")');
+      await expectPeople(host, 2);
+      await expect(
+        guest.getByRole("button", { name: "Joining..." }),
+      ).toBeVisible();
+
+      stopLosing();
+      guest.on("dialog", (dialog) => dialog.accept()); // "Leave page?"
+      await guest.reload();
+
+      // Someone else still can't join as Sam
+      await other.goto(`/bill/${code}`);
+      await other.fill("input#join-name", "Sam");
+      await other.click('button:has-text("Join Bill")');
+      await expect(taken(other)).toBeVisible();
+
+      await join(guest, code, "Sam");
+      await expectPeople(guest, 2);
+      await expectPeople(host, 2);
+      await openPeople(guest);
+      await expect(chip(guest, "Sam")).toHaveCount(1);
+
+      // And they are remembered from now on
+      await guest.reload();
+      await expectPeople(guest, 2);
+
+      await other.fill("input#join-name", "Samira");
+      await other.click('button:has-text("Join Bill")');
+      await expectPeople(host, 3);
+    } finally {
+      await Promise.all(contexts.map((context) => context.close()));
+    }
+  });
+
+  test("E2E-108: it keeps the spot that the host added", async ({
+    browser,
+  }) => {
+    const contexts = await Promise.all([0, 1].map(() => browser.newContext()));
+    try {
+      const [host, guest] = await Promise.all(
+        contexts.map((context) => context.newPage()),
+      );
+      const code = await startBill(host);
+      await openPeople(host);
+      await host.getByLabel("Person's name").fill("Sam");
+      await host.keyboard.press("Enter");
+      await expectPeople(host, 2);
+      await expect(host.getByText("Not joined", { exact: true })).toBeVisible();
+
+      const stopLosing = await loseJoinAnswers(guest);
+      await guest.goto(`/bill/${code}`);
+      await guest.getByRole("button", { name: "Sam" }).click();
+      await guest.click('button:has-text("Join Bill")');
+      await expect(host.getByText("Not joined", { exact: true })).toHaveCount(
+        0,
+      );
+
+      stopLosing();
+      guest.on("dialog", (dialog) => dialog.accept());
+      await guest.reload();
+      await join(guest, code, "Sam");
+      await expectPeople(guest, 2);
+      await expectPeople(host, 2);
+    } finally {
+      await Promise.all(contexts.map((context) => context.close()));
     }
   });
 });

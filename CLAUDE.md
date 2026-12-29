@@ -74,6 +74,8 @@ PR descriptions:
 
 **Participant verification without auth.** Each participant gets a UUID stored in `localStorage` (keyed by session code via `src/lib/sessionStorage.ts`). Mutations verify this ID against the DB. Host-only actions additionally check `isHost: true`.
 
+**A join can be repeated.** The browser saves a secret `joinKey` before it joins (`src/lib/joinKey.ts`), so after a lost answer and a reload, joining again carries on as the same participant. Keys live in the `joinKeys` table and no query may return them.
+
 **Every table has `sessionId`.** Denormalized for efficient session-scoped queries — all indexes include `sessionId`. Exception: the operational error tables (`errorGroups`, `errorEvents`, `errorBudgets`, `errorSweepState`), and the whole app's row in `scanCounts`.
 
 **Errors and alerting.** Every failure ends up as a phone alert via ntfy (topic in the `NTFY_ALERT_TOPIC` env var, per deployment):
@@ -86,7 +88,7 @@ PR descriptions:
 
 ### Backend (`convex/`)
 
-- `schema.ts` — Data model: `sessions`, `participants`, `items`, `claims`, `fees`, `receiptScans` (each bill's current scan)
+- `schema.ts` — Data model: `sessions`, `participants`, `joinKeys`, `items`, `claims`, `fees`, `receiptScans` (each bill's current scan)
 - `fees` table — Taxes, fees and whole-bill discounts (`kind: "discount"`, amount stored positive; missing `kind` = fee). Tips use pre-discount amounts
 - `calculations.ts` — Pure tax/tip/discount distribution logic (heavily tested). `calculateBill` is the only place the whole bill is worked out (used by both Totals and Tax & Tip), and `splitBill` splits it so the shares add up to it exactly
 - Tip states (`readTip`): missing `tipValue` = not set yet, 0 = no tip, anything else = set. Never show a tip that isn't set as $0.00
