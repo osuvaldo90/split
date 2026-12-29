@@ -1,3 +1,4 @@
+import type { MutationCtx } from "./_generated/server";
 import { query, mutation } from "./functions";
 import { ConvexError, v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
@@ -9,7 +10,7 @@ import {
   withLegacyFees,
 } from "./calculations";
 import { findClaimMaker } from "./claimMaker";
-import { SPOT_GONE_MESSAGE, validateName } from "./validation";
+import { SPOT_GONE_MESSAGE, validateJoinKey, validateName } from "./validation";
 
 // List all participants in a session
 export const listBySession = query({
@@ -30,13 +31,49 @@ export const getById = query({
   },
 });
 
+// Moves a placeholder's claims to someone who already joined (still saying who
+// made them), then deletes it
+async function absorbPlaceholder(
+  ctx: MutationCtx,
+  joined: Doc<"participants">,
+  placeholder: Doc<"participants">,
+) {
+  const joinedClaims = await ctx.db
+    .query("claims")
+    .withIndex("by_participant", (q) => q.eq("participantId", joined._id))
+    .collect();
+  const joinedItemIds = new Set(joinedClaims.map((c) => c.itemId));
+
+  const placeholderClaims = await ctx.db
+    .query("claims")
+    .withIndex("by_participant", (q) => q.eq("participantId", placeholder._id))
+    .collect();
+  for (const claim of placeholderClaims) {
+    if (joinedItemIds.has(claim.itemId)) {
+      // Never two claims by one person on an item
+      await ctx.db.delete(claim._id);
+    } else {
+      await ctx.db.patch(claim._id, { participantId: joined._id });
+    }
+  }
+  // In the same update as the spot going, so a host who is claiming for the
+  // spot can switch to whoever took it at once
+  await ctx.db.patch(joined._id, {
+    tookSpotIds: [...(joined.tookSpotIds ?? []), placeholder._id],
+  });
+  await ctx.db.delete(placeholder._id);
+}
+
 // Join a session, as a new participant or by taking over a placeholder the
-// host added
+// host added. If the same browser already joined but never got the answer (its
+// joinKey says so), it carries on as that participant.
 export const join = mutation({
   args: {
     sessionId: v.id("sessions"),
     name: v.string(),
     placeholderId: v.optional(v.id("participants")), // The spot they picked
+    // Secret of the joining browser. Missing from old pages.
+    joinKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     // Verify session exists
@@ -49,12 +86,28 @@ export const join = mutation({
 
     // Validate and trim name
     const validatedName = validateName(args.name, "Name");
+    const joinKey =
+      args.joinKey === undefined ? undefined : validateJoinKey(args.joinKey);
 
     const existingParticipants = await ctx.db
       .query("participants")
       .withIndex("by_session", (q) => q.eq("sessionId", args.sessionId))
       .collect();
     const nameLower = validatedName.toLowerCase();
+
+    // Who this browser already joined as, unless the host removed them
+    const savedKey =
+      joinKey === undefined
+        ? null
+        : await ctx.db
+            .query("joinKeys")
+            .withIndex("by_session_and_key", (q) =>
+              q.eq("sessionId", args.sessionId).eq("key", joinKey),
+            )
+            .unique();
+    const alreadyJoined = existingParticipants.find(
+      (p) => p._id === savedKey?.participantId,
+    );
 
     // The placeholder they take over, if any: the one they picked, or else
     // the one with the name they typed (case-insensitive)
@@ -65,14 +118,21 @@ export const join = mutation({
           ? p._id === args.placeholderId
           : p.name.toLowerCase() === nameLower),
     );
-    if (args.placeholderId !== undefined && !placeholder) {
+    if (
+      args.placeholderId !== undefined &&
+      !placeholder &&
+      args.placeholderId !== alreadyJoined?._id // They already took it
+    ) {
       throw new ConvexError(SPOT_GONE_MESSAGE);
     }
 
     // Check for duplicate names (case-insensitive), other placeholders included
     if (
       existingParticipants.some(
-        (p) => p.name.toLowerCase() === nameLower && p._id !== placeholder?._id,
+        (p) =>
+          p.name.toLowerCase() === nameLower &&
+          p._id !== placeholder?._id &&
+          p._id !== alreadyJoined?._id,
       )
     ) {
       throw new ConvexError(
@@ -80,6 +140,13 @@ export const join = mutation({
       );
     }
 
+    if (alreadyJoined) {
+      if (placeholder) await absorbPlaceholder(ctx, alreadyJoined, placeholder);
+      await ctx.db.patch(alreadyJoined._id, { name: validatedName });
+      return alreadyJoined._id;
+    }
+
+    let participantId: Id<"participants">;
     if (placeholder) {
       // The joiner becomes that participant, with any claims the host made
       // for them, under their own spelling of the name. Clearing the flag
@@ -88,15 +155,23 @@ export const join = mutation({
         name: validatedName,
         addedByHost: false,
       });
-      return placeholder._id;
+      participantId = placeholder._id;
+    } else {
+      participantId = await ctx.db.insert("participants", {
+        sessionId: args.sessionId,
+        name: validatedName,
+        isHost: false,
+        joinedAt: Date.now(),
+      });
     }
 
-    const participantId = await ctx.db.insert("participants", {
-      sessionId: args.sessionId,
-      name: validatedName,
-      isHost: false,
-      joinedAt: Date.now(),
-    });
+    if (joinKey !== undefined) {
+      await ctx.db.insert("joinKeys", {
+        sessionId: args.sessionId,
+        key: joinKey,
+        participantId,
+      });
+    }
     return participantId;
   },
 });
@@ -124,32 +199,7 @@ export const takeOverPlaceholder = mutation({
       throw new ConvexError("That spot was just taken or removed");
     }
 
-    const callerClaims = await ctx.db
-      .query("claims")
-      .withIndex("by_participant", (q) => q.eq("participantId", caller._id))
-      .collect();
-    const callerItemIds = new Set(callerClaims.map((c) => c.itemId));
-
-    const placeholderClaims = await ctx.db
-      .query("claims")
-      .withIndex("by_participant", (q) =>
-        q.eq("participantId", placeholder._id),
-      )
-      .collect();
-    for (const claim of placeholderClaims) {
-      if (callerItemIds.has(claim.itemId)) {
-        // Never two claims by one person on an item
-        await ctx.db.delete(claim._id);
-      } else {
-        await ctx.db.patch(claim._id, { participantId: caller._id });
-      }
-    }
-    // In the same update as the spot going, so a host who is claiming for the
-    // spot can switch to the caller at once
-    await ctx.db.patch(caller._id, {
-      tookSpotIds: [...(caller.tookSpotIds ?? []), placeholder._id],
-    });
-    await ctx.db.delete(placeholder._id);
+    await absorbPlaceholder(ctx, caller, placeholder);
   },
 });
 
@@ -223,6 +273,15 @@ export const remove = mutation({
       .collect();
     for (const claim of claims) {
       await ctx.db.delete(claim._id);
+    }
+    const joinKeys = await ctx.db
+      .query("joinKeys")
+      .withIndex("by_participant", (q) =>
+        q.eq("participantId", args.participantId),
+      )
+      .collect();
+    for (const joinKey of joinKeys) {
+      await ctx.db.delete(joinKey._id);
     }
     await ctx.db.delete(args.participantId);
   },

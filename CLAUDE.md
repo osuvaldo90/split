@@ -74,6 +74,8 @@ PR descriptions:
 
 **Participant verification without auth.** Each participant gets a UUID stored in `localStorage` (keyed by session code via `src/lib/sessionStorage.ts`). Mutations verify this ID against the DB. Host-only actions additionally check `isHost: true`.
 
+**A join can be repeated.** The browser saves a secret `joinKey` before it joins (`src/lib/joinKey.ts`), so after a lost answer and a reload, joining again carries on as the same participant. Keys live in the `joinKeys` table and no query may return them.
+
 **Every table has `sessionId`.** Denormalized for efficient session-scoped queries — all indexes include `sessionId`. Exception: the operational error tables (`errorGroups`, `errorEvents`, `errorBudgets`, `errorSweepState`), and the whole app's row in `scanCounts`.
 
 **Errors and alerting.** Every failure ends up as a phone alert via ntfy (topic in the `NTFY_ALERT_TOPIC` env var, per deployment):
@@ -86,7 +88,7 @@ PR descriptions:
 
 ### Backend (`convex/`)
 
-- `schema.ts` — Data model: `sessions`, `participants`, `items`, `claims`, `fees`, `receiptScans` (each bill's current scan)
+- `schema.ts` — Data model: `sessions`, `participants`, `joinKeys`, `items`, `claims`, `fees`, `receiptScans` (each bill's current scan)
 - `fees` table — Taxes, fees and whole-bill discounts (`kind: "discount"`, amount stored positive; missing `kind` = fee). Tips use pre-discount amounts
 - `calculations.ts` — Pure tax/tip/discount distribution logic (heavily tested). `calculateBill` is the only place the whole bill is worked out (used by both Totals and Tax & Tip), and `splitBill` splits it so the shares add up to it exactly
 - Tip states (`readTip`): missing `tipValue` = not set yet, 0 = no tip, anything else = set. Never show a tip that isn't set as $0.00
@@ -108,6 +110,7 @@ PR descriptions:
 - `lib/turnstile.ts` — Runs the check in the browser when a photo is picked. Its box (`components/PhotoCheck.tsx`) is in `Session.tsx`, so it survives switching tabs, and usually shows nothing
 - `lib/billToasts.ts` — The pop-ups in `Session.tsx`, on any tab: who joined, and what the host just claimed for the viewer (never what was there when they opened the bill, or came with a spot they took)
 - `components/ConnectionStatus.tsx` — "Reconnecting..." while there is no connection: in place of the line under the bill code, or a strip on pages without that header. It must not cover the code or move the page
+- `lib/useStartAtTop.ts` — Every tab opens at the top (they share one page scroll)
 - `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
 - `components/Summary.tsx` — The Totals tab: what keeps the bill from being final, your own share, everyone else's, and the whole bill
 - `components/TaxTipSettings.tsx` — Configure fees, discounts and tip (one box with a % / $ switch; a percentage can include taxes & fees or not). `lib/useTipEditor.ts` holds the tip box's state and saving

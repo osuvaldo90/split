@@ -18,6 +18,9 @@ sessions
   |     |-- addedByHost (hasn't joined yet)
   |     |-- tookSpotIds (spots they took over after joining)
   |
+  +-- joinKeys (by sessionId + key, participantId)
+  |     Which browser joined as whom; never sent to a page
+  |
   +-- items (by sessionId)
   |     |-- name
   |     |-- price (in cents)
@@ -92,6 +95,7 @@ if (!participant || participant.sessionId !== session._id) {
 }
 ```
 
+- Joining sends a secret key that the browser saved first (`src/lib/joinKey.ts`). If the answer is lost, joining again with the same key carries on as the same participant instead of finding the name taken
 - Host identified by `isHost: true` flag
 - Host-only actions (delete bill, remove items) check this flag
 - Authorization happens in Convex mutations, not frontend

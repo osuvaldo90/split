@@ -5,6 +5,7 @@ import { getErrorMessage } from "../lib/errorReporting";
 import { api } from "../../convex/_generated/api";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import { getLastUsedName, setLastUsedName } from "../lib/userPreferences";
+import { clearJoinKey, getJoinKey } from "../lib/joinKey";
 import { storeParticipant } from "../lib/sessionStorage";
 import { addBillToHistory } from "../lib/billHistory";
 import { useSpotPicker } from "../lib/useSpotPicker";
@@ -47,10 +48,12 @@ export default function JoinGate({
         sessionId: session._id,
         name: name.trim(),
         placeholderId: spotPicker.placeholderId,
+        joinKey: getJoinKey(session.code),
       });
 
       // Store participant ID for session restoration on future visits
       storeParticipant(session.code, participantId);
+      clearJoinKey(session.code);
 
       // Save name for future pre-fill
       setLastUsedName(name.trim());

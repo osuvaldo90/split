@@ -2,6 +2,8 @@ import { convexTest } from "convex-test";
 import { describe, it, expect } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { SPOT_GONE_MESSAGE } from "./validation";
 
 async function setup() {
   const t = convexTest(schema);
@@ -743,5 +745,158 @@ describe("participants.remove", () => {
         callerParticipantId: guestId,
       }),
     ).rejects.toThrow("Participant not found");
+  });
+});
+
+describe("participants.join again after a lost answer", () => {
+  const KEY = "0123456789abcdef".repeat(2);
+  const OTHER_KEY = "fedcba9876543210".repeat(2);
+  type Person = Id<"participants">;
+
+  async function setupJoined() {
+    const { t, sessionId, hostParticipantId } = await setup();
+    const join = (name: string, joinKey?: string, placeholderId?: Person) =>
+      t.mutation(api.participants.join, {
+        sessionId,
+        name,
+        joinKey,
+        placeholderId,
+      });
+    const addSpot = (name: string) =>
+      t.mutation(api.participants.addByHost, {
+        sessionId,
+        name,
+        hostParticipantId,
+      });
+    const people = async () =>
+      (await t.query(api.participants.listBySession, { sessionId })).map(
+        (p) => p.name,
+      );
+    return { t, sessionId, hostParticipantId, join, addSpot, people };
+  }
+
+  it("is the same participant for the same browser", async () => {
+    const { join, people } = await setupJoined();
+    const samId = await join("Sam", KEY);
+    expect(await join("sam", KEY)).toEqual(samId);
+    expect(await people()).toEqual(["Host", "sam"]);
+  });
+
+  it("still finds the name taken for anyone else", async () => {
+    const { join, people } = await setupJoined();
+    await join("Sam", KEY);
+    await expect(join("Sam", OTHER_KEY)).rejects.toThrow("already taken");
+    await expect(join("Sam")).rejects.toThrow("already taken");
+    expect(await people()).toEqual(["Host", "Sam"]);
+  });
+
+  it("only works on the bill the key was used on", async () => {
+    const { t, join } = await setupJoined();
+    const samId = await join("Sam", KEY);
+    const other = await t.mutation(api.sessions.create, { hostName: "Host" });
+    const otherId = await t.mutation(api.participants.join, {
+      sessionId: other.sessionId,
+      name: "Sam",
+      joinKey: KEY,
+    });
+    expect(otherId).not.toEqual(samId);
+  });
+
+  it("keeps the spot that the first join took, picked or typed", async () => {
+    const { join, addSpot, people } = await setupJoined();
+    const spotId = await addSpot("Sam");
+    expect(await join("Sammy", KEY, spotId)).toEqual(spotId);
+    // The page may not know yet that the spot is theirs
+    expect(await join("Sammy", KEY, spotId)).toEqual(spotId);
+    expect(await join("Sammy", KEY)).toEqual(spotId);
+    await expect(join("Kim", OTHER_KEY, spotId)).rejects.toThrow(
+      SPOT_GONE_MESSAGE,
+    );
+    expect(await people()).toEqual(["Host", "Sammy"]);
+  });
+
+  it("stays one person under a new name, but not a taken one", async () => {
+    const { join, people } = await setupJoined();
+    const samId = await join("Sam", KEY);
+    await join("Kim", OTHER_KEY);
+    await expect(join("Kim", KEY)).rejects.toThrow("already taken");
+    await expect(join("Host", KEY)).rejects.toThrow("already taken");
+    expect(await join("Samira", KEY)).toEqual(samId);
+    expect(await people()).toEqual(["Host", "Samira", "Kim"]);
+  });
+
+  it("takes over a spot with its claims, without losing any", async () => {
+    const { t, sessionId, hostParticipantId, join, addSpot, people } =
+      await setupJoined();
+    const samId = await join("Sam", KEY);
+    const spotId = await addSpot("Samira");
+    const itemIds = [];
+    for (const name of ["Fries", "Soup"]) {
+      itemIds.push(
+        await t.mutation(api.items.add, {
+          sessionId,
+          participantId: hostParticipantId,
+          name,
+          price: 500,
+          quantity: 1,
+        }),
+      );
+    }
+    const claim = (itemId: Id<"items">, participantId: Person) =>
+      t.mutation(api.claims.claim, {
+        sessionId,
+        itemId,
+        participantId,
+        callerParticipantId: hostParticipantId,
+      });
+    await claim(itemIds[0], samId);
+    await claim(itemIds[0], spotId);
+    await claim(itemIds[1], spotId);
+
+    expect(await join("Samira", KEY)).toEqual(samId);
+    expect(await people()).toEqual(["Host", "Samira"]);
+    const claims = await t.query(api.claims.listBySession, { sessionId });
+    expect(claims.map((c) => [c.itemId, c.participantId])).toEqual([
+      [itemIds[0], samId],
+      [itemIds[1], samId],
+    ]);
+    const sam = await t.run((ctx) => ctx.db.get(samId));
+    expect(sam?.tookSpotIds).toEqual([spotId]);
+  });
+
+  it("joins anew after the host removed them", async () => {
+    const { t, hostParticipantId, join, people } = await setupJoined();
+    const samId = await join("Sam", KEY);
+    await t.mutation(api.participants.remove, {
+      participantId: samId,
+      hostParticipantId,
+    });
+    expect(await t.run((ctx) => ctx.db.query("joinKeys").collect())).toEqual(
+      [],
+    );
+    const newId = await join("Sam", KEY);
+    expect(newId).not.toEqual(samId);
+    expect(await join("Sam", KEY)).toEqual(newId);
+    expect(await people()).toEqual(["Host", "Sam"]);
+  });
+
+  it("never sends a key to a page", async () => {
+    const { t, sessionId, join } = await setupJoined();
+    const samId = await join("Sam", KEY);
+    const sent = JSON.stringify([
+      await t.query(api.participants.listBySession, { sessionId }),
+      await t.query(api.participants.getById, { participantId: samId }),
+      await t.query(api.participants.getTotals, { sessionId }),
+    ]);
+    expect(sent).toContain("Sam");
+    expect(sent).not.toContain(KEY);
+  });
+
+  it("rejects a malformed key", async () => {
+    const { join, people } = await setupJoined();
+    for (const key of ["", "abc", "x".repeat(32), "a".repeat(5000)]) {
+      await expect(join("Sam", key)).rejects.toThrow("Invalid join key");
+    }
+    expect(await people()).toEqual(["Host"]);
   });
 });
