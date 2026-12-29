@@ -11,6 +11,8 @@ import {
   nameInput,
   openPeople,
   peopleButton,
+  expectJoined,
+  expectNotJoined,
 } from "./items-top";
 import { codeBox, goToBillByCode, openCodeStep } from "./home-code";
 
@@ -42,7 +44,7 @@ test.describe("Host manages participants", () => {
       // Host adds Alice by name; she shows as not joined yet
       await host.page.fill('input[aria-label="Person\'s name"]', "Alice");
       await host.page.getByRole("button", { name: "Add", exact: true }).click();
-      await expect(chip(host.page, "Alice")).toContainText("not joined yet");
+      await expectNotJoined(host.page, "Alice");
       await expectPeople(host.page, 2);
 
       // Adding the same name again is rejected
@@ -61,9 +63,7 @@ test.describe("Host manages participants", () => {
       await expectPeople(guestPage, 2);
 
       // Host sees Alice as joined (label gone), still 2 people
-      await expect(chip(host.page, "Alice")).not.toContainText(
-        "not joined yet",
-      );
+      await expectJoined(host.page, "Alice");
       await expectPeople(host.page, 2);
     } finally {
       await host.context.close();
@@ -233,9 +233,7 @@ test.describe("Host manages participants", () => {
 
       // The host's Claim-for mode carries on for her
       await openPeople(host.page);
-      await expect(chip(host.page, "Alice")).not.toContainText(
-        "not joined yet",
-      );
+      await expectJoined(host.page, "Alice");
       await expect(banner).toBeVisible();
       await expect(aliceToggle).toHaveAttribute("aria-pressed", "true");
       await expect(salad).toContainText("Tap to claim for Alice");
@@ -318,7 +316,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
   async function addPerson(page: Page, name: string) {
     await page.fill('input[aria-label="Person\'s name"]', name);
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    await expect(chip(page, name)).toContainText("not joined yet");
+    await expectNotJoined(page, name);
     await expect(nameInput(page)).toHaveValue("");
   }
 
@@ -402,7 +400,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await expect(peopleButton(host.page)).toContainText("2 people");
       await openPeople(host.page);
       await expect(chip(host.page, "John")).toBeVisible();
-      await expect(chip(host.page, "John")).not.toContainText("not joined yet");
+      await expectJoined(host.page, "John");
       await expect(chip(host.page, "Jon")).toHaveCount(0);
     } finally {
       await host.context.close();
@@ -452,8 +450,8 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await guestPage.click('button:has-text("Join Bill")');
       await expectPeople(guestPage, 3);
       await openPeople(guestPage);
-      await expect(chip(guestPage, "Jon")).not.toContainText("not joined yet");
-      await expect(chip(guestPage, "Bea")).toContainText("not joined yet");
+      await expectJoined(guestPage, "Jon");
+      await expectNotJoined(guestPage, "Bea");
     } finally {
       await host.context.close();
       await guestContext.close();
@@ -477,10 +475,8 @@ test.describe("Taking a spot the host added under another spelling", () => {
 
       await expectPeople(guestPage, 3);
       await expect(chip(host.page, "Maria")).toBeVisible();
-      await expect(chip(host.page, "Maria")).not.toContainText(
-        "not joined yet",
-      );
-      await expect(chip(host.page, "Jon")).toContainText("not joined yet");
+      await expectJoined(host.page, "Maria");
+      await expectNotJoined(host.page, "Jon");
     } finally {
       await host.context.close();
       await guestContext.close();
@@ -519,7 +515,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
 
       // The joiner's own casing is kept
       await expect(chip(host.page, "jon")).toContainText("jon");
-      await expect(chip(host.page, "jon")).not.toContainText("not joined yet");
+      await expectJoined(host.page, "jon");
       await expectPeople(host.page, 2);
     } finally {
       await host.context.close();
@@ -653,7 +649,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await expect(guestPage.getByTestId("spot-picker")).toHaveCount(0);
       await guestPage.click('button:has-text("Join Bill")');
       await expectPeople(guestPage, 2);
-      await expect(chip(host.page, "Jon")).not.toContainText("not joined yet");
+      await expectJoined(host.page, "Jon");
     } finally {
       await host.context.close();
       await guestContext.close();

@@ -523,7 +523,7 @@ test.describe("The scan card on a bill without items", () => {
     await expect(host.getByRole("group", { name: "People" })).toBeVisible();
     await addPerson(host, "Priya");
     await addPerson(host, "Theo");
-    await expect(peopleButton(host)).toHaveText(/3 people\s*2 not joined yet/);
+    await expect(peopleButton(host)).toHaveText(/3 people\s*2 not joined$/);
     await expectReady(host);
 
     // Nothing to claim yet: the only button on a name removes it

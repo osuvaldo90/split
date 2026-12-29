@@ -26,12 +26,12 @@ interface ParticipantsListProps {
   addPerson: AddPerson;
 }
 
-// The people part: everyone on the bill. The host can also add people by name
-// in the box under the names (placeholders until someone takes their spot) and
-// remove anyone but themselves. With items on the bill, tapping anyone else,
-// joined or not, selects them for "Claim for" mode (see Items.tsx). For everyone
-// but the host, tapping someone who hasn't joined yet offers to take that spot
-// (the host added them under another name).
+// The people part: everyone on the bill, those who haven't joined last. The host
+// can also add people by name in the box under the names (placeholders until
+// someone takes their spot) and remove anyone but themselves. With items on the
+// bill, tapping anyone else, joined or not, selects them for "Claim for" mode
+// (see Items.tsx). For everyone but the host, tapping someone who hasn't joined
+// yet offers to take that spot (the host added them under another name).
 export default function ParticipantsList({
   participants,
   currentParticipantId,
@@ -58,6 +58,8 @@ export default function ParticipantsList({
 
   const removeParticipant = useMutation(api.participants.remove);
   const takeOverPlaceholder = useMutation(api.participants.takeOverPlaceholder);
+
+  const notJoined = participants.filter((p) => p.addedByHost === true);
 
   // Hide the confirmation if that person is already gone
   const pendingRemoval =
@@ -138,6 +140,78 @@ export default function ParticipantsList({
     }
   }
 
+  function renderChip(participant: Doc<"participants">) {
+    const isPlaceholder = participant.addedByHost === true;
+    if (isHost) {
+      const isSelf =
+        participant.isHost || participant._id === currentParticipantId;
+      return (
+        <HostChip
+          key={participant._id}
+          person={participant}
+          isSelected={participant._id === claimingForId}
+          onTap={
+            hasItems && !isSelf
+              ? () =>
+                  onClaimingForChange(
+                    participant._id === claimingForId ? null : participant._id,
+                  )
+              : undefined
+          }
+          onRemove={
+            isSelf
+              ? undefined
+              : () => {
+                  setPendingRemovalId(participant._id);
+                  setRemoveError(null);
+                }
+          }
+          hasItems={hasItems}
+        />
+      );
+    }
+    return (
+      <div
+        key={participant._id}
+        data-testid="participant-chip"
+        className={`flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-sm ${
+          isPlaceholder
+            ? "bg-white border border-dashed border-gray-300"
+            : "bg-gray-100"
+        }`}
+      >
+        {joinedGuest && isPlaceholder ? (
+          <button
+            onClick={() => {
+              setPendingTakeoverId(participant._id);
+              setTakeoverError(null);
+            }}
+            title={`Take ${participant.name}'s spot`}
+            className="flex items-center gap-1 min-w-0"
+          >
+            <span className="font-medium truncate text-gray-600">
+              {participant.name}
+            </span>
+            <span className="sr-only">not joined</span>
+          </button>
+        ) : (
+          <>
+            <span
+              className={`font-medium truncate ${isPlaceholder ? "text-gray-600" : ""}`}
+              title={participant.name}
+            >
+              {participant.name}
+            </span>
+            {participant.isHost && (
+              <span className="shrink-0 text-xs text-gray-500">(host)</span>
+            )}
+            {isPlaceholder && <span className="sr-only">not joined</span>}
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="mb-3">
       {isHost && hasItems && (
@@ -148,97 +222,29 @@ export default function ParticipantsList({
         </p>
       )}
       <div className="flex flex-wrap gap-1.5" data-testid="participants">
-        {participants.map((participant) => {
-          const isPlaceholder = participant.addedByHost === true;
-          if (isHost) {
-            const isSelf =
-              participant.isHost || participant._id === currentParticipantId;
-            return (
-              <HostChip
-                key={participant._id}
-                person={participant}
-                isSelected={participant._id === claimingForId}
-                onTap={
-                  hasItems && !isSelf
-                    ? () =>
-                        onClaimingForChange(
-                          participant._id === claimingForId
-                            ? null
-                            : participant._id,
-                        )
-                    : undefined
-                }
-                onRemove={
-                  isSelf
-                    ? undefined
-                    : () => {
-                        setPendingRemovalId(participant._id);
-                        setRemoveError(null);
-                      }
-                }
-                hasItems={hasItems}
-              />
-            );
-          }
-          return (
-            <div
-              key={participant._id}
-              data-testid="participant-chip"
-              className={`flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-sm ${
-                isPlaceholder
-                  ? "bg-white border border-dashed border-gray-300"
-                  : "bg-gray-100"
-              }`}
+        {/* One list, so that a name moving up when its person joins stays the
+            same element and keeps keyboard focus. The margins add to the gap:
+            10px above and 4px below. */}
+        {[
+          ...participants.filter((p) => p.addedByHost !== true).map(renderChip),
+          notJoined.length > 0 && (
+            <p
+              key="not-joined"
+              className="mt-1 -mb-0.5 w-full text-xs text-gray-600"
             >
-              {joinedGuest && isPlaceholder ? (
-                <button
-                  onClick={() => {
-                    setPendingTakeoverId(participant._id);
-                    setTakeoverError(null);
-                  }}
-                  title={`Take ${participant.name}'s spot`}
-                  className="flex items-center gap-1 min-w-0"
-                >
-                  <span className="font-medium truncate text-gray-600">
-                    {participant.name}
-                  </span>
-                  <span className="shrink-0 text-xs text-gray-400 italic">
-                    not joined yet
-                  </span>
-                </button>
-              ) : (
-                <>
-                  <span
-                    className={`font-medium truncate ${isPlaceholder ? "text-gray-600" : ""}`}
-                    title={participant.name}
-                  >
-                    {participant.name}
-                  </span>
-                  {participant.isHost && (
-                    <span className="shrink-0 text-xs text-gray-500">
-                      (host)
-                    </span>
-                  )}
-                  {isPlaceholder && (
-                    <span className="shrink-0 text-xs text-gray-400 italic">
-                      not joined yet
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
-          );
-        })}
+              Not joined
+            </p>
+          ),
+          ...notJoined.map(renderChip),
+        ]}
       </div>
 
       {/* How to take a spot the host added under another name */}
-      {joinedGuest &&
-        !pendingTakeover &&
-        participants.some((p) => p.addedByHost === true) && (
-          <p className="mt-1.5 text-xs text-gray-500">
-            Did the host add you under another name? Tap it to take that spot.
-          </p>
-        )}
+      {joinedGuest && !pendingTakeover && notJoined.length > 0 && (
+        <p className="mt-1.5 text-xs text-gray-500">
+          Did the host add you under another name? Tap it to take that spot.
+        </p>
+      )}
 
       {/* Take-over confirmation */}
       {joinedGuest && pendingTakeover && (
@@ -408,13 +414,7 @@ function HostChip({
       {person.isHost && (
         <span className="shrink-0 text-xs text-gray-500">(host)</span>
       )}
-      {isPlaceholder && (
-        <span
-          className={`shrink-0 text-xs ${isSelected ? "" : "text-gray-600"}`}
-        >
-          not joined yet
-        </span>
-      )}
+      {isPlaceholder && <span className="sr-only">not joined</span>}
     </>
   );
 
@@ -428,7 +428,7 @@ function HostChip({
           type="button"
           onClick={onTap}
           aria-pressed={isSelected}
-          aria-label={`Claim items for ${name}${isPlaceholder ? ", not joined yet" : ""}`}
+          aria-label={`Claim items for ${name}${isPlaceholder ? ", not joined" : ""}`}
           className={`flex items-center gap-1 min-w-0 rounded-full ${nameFocusRing}`}
         >
           {isSelected && (

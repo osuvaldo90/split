@@ -211,7 +211,7 @@ test.describe("Long participant names", () => {
       await hostPage.goto(`/bill/${code}/summary`);
       for (const [name, parts] of [
         [LONG_NAME, ["$14.00"]],
-        [placeholderName, ["not joined yet", "$0.00"]],
+        [placeholderName, ["not joined", "$0.00"]],
       ] as const) {
         const nameText = hostPage.getByTitle(name);
         await expect(nameText).toBeVisible();
