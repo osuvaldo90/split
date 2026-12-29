@@ -5,6 +5,7 @@ import { api } from "../../convex/_generated/api";
 import { calculateBill, readTip } from "../../convex/calculations";
 import { formatDiscount, formatMoney, formatTip } from "../lib/money";
 import { FOCUS_RING } from "../lib/styles";
+import { useStartAtTop } from "../lib/useStartAtTop";
 import { useTipEditor } from "../lib/useTipEditor";
 import { Context } from "../pages/Session";
 import { Id, Doc } from "../../convex/_generated/dataModel";
@@ -47,6 +48,9 @@ function TaxTipForm({ context }: { context: LoadedContext }) {
 
   const tip = useTipEditor(session, currentParticipantId);
   const tipInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Before the effect below, which scrolls to the tip box
+  useStartAtTop();
 
   // "Set tip" on Totals lands in the tip box. Clearing the state makes it
   // happen once, not again on a refresh or when going back.
