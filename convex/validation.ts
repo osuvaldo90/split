@@ -32,6 +32,14 @@ export function validateName(name: string, fieldName: string = "Name"): string {
   return trimmed;
 }
 
+// The secret a browser joins with: 32 hex digits (see src/lib/joinKey.ts)
+export function validateJoinKey(key: string): string {
+  if (!/^[0-9a-f]{32}$/.test(key)) {
+    throw new ConvexError("Invalid join key");
+  }
+  return key;
+}
+
 export function validateItemName(name: string): string {
   const trimmed = name.trim();
   if (trimmed.length === 0) {

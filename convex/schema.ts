@@ -88,6 +88,18 @@ export default defineSchema({
     tookSpotIds: v.optional(v.array(v.id("participants"))),
   }).index("by_session", ["sessionId"]), // List participants in a session
 
+  // Which browser joined as whom. The key is a secret the browser makes before
+  // it joins, so that it can carry on as the same participant if the answer
+  // never arrived. Kept out of participants because every page on the bill gets
+  // those whole: no query may return a key.
+  joinKeys: defineTable({
+    sessionId: v.id("sessions"),
+    key: v.string(),
+    participantId: v.id("participants"),
+  })
+    .index("by_session_and_key", ["sessionId", "key"])
+    .index("by_participant", ["participantId"]),
+
   // Items are line items from the receipt
   items: defineTable({
     sessionId: v.id("sessions"),
