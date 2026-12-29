@@ -5,6 +5,7 @@ import { api } from "../../convex/_generated/api";
 import { useNavigate, useOutletContext } from "react-router";
 import { formatDiscount, formatMoney, formatTip } from "../lib/money";
 import { FOCUS_RING } from "../lib/styles";
+import { useStartAtTop } from "../lib/useStartAtTop";
 import { Context } from "../pages/Session";
 
 type Totals = FunctionReturnType<typeof api.participants.getTotals>;
@@ -16,6 +17,7 @@ export default function Summary() {
   const context: Context = useOutletContext();
   const { session, currentParticipantId, isHost } = context;
   const navigate = useNavigate();
+  useStartAtTop();
 
   const totals = useQuery(api.participants.getTotals, {
     sessionId: session._id,

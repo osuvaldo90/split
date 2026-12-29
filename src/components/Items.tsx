@@ -5,6 +5,7 @@ import { useMutation } from "../lib/convex";
 import { api } from "../../convex/_generated/api";
 import { useAddPerson } from "../lib/useAddPerson";
 import { useFocusFallback } from "../lib/useFocusFallback";
+import { useStartAtTop } from "../lib/useStartAtTop";
 import { areItemsReplaced, findClaimTarget } from "../lib/claimTarget";
 import { splitScanError, type ReceiptScanState } from "../lib/useReceiptScan";
 import { FOCUS_RING } from "../lib/styles";
@@ -38,6 +39,7 @@ export default function Items() {
 
   const rootRef = useRef<HTMLDivElement>(null);
   useFocusFallback(rootRef);
+  useStartAtTop();
 
   // Draft item state - local only until saved
   const [draftItem, setDraftItem] = useState<{
