@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Started by e2e/start-servers.sh once the local Convex backend is ready.
 # The local backend keeps its data between runs, so raise its daily scan limit
-# (SCAN_DAILY_LIMIT) to let the suite run many times a day, then start Vite.
+# (SCAN_DAILY_LIMIT) to let the suite run many times a day, turn the photo check
+# off, then start Vite.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -16,6 +17,10 @@ if ! grep -E '^CONVEX_DEPLOYMENT=(anonymous|local):' .env.local >"$local_deploym
   exit 1
 fi
 npx convex env set --env-file "$local_deployment" SCAN_DAILY_LIMIT 100000
+# Left over if photo-check.spec.ts was stopped halfway
+for key in TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY; do
+  npx convex env remove --env-file "$local_deployment" "$key"
+done
 rm -f "$local_deployment"
 
 exec npm run dev -- --strictPort

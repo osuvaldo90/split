@@ -136,6 +136,13 @@ export default defineSchema({
     ),
   }).index("by_session", ["sessionId"]),
 
+  // One row per passed photo check (see receipts.ts). The scan of its photo
+  // deletes it.
+  uploadPasses: defineTable({
+    sessionId: v.id("sessions"),
+    participantId: v.id("participants"), // The host who passed it
+  }),
+
   // --- Operational tables (not session-scoped) ---
 
   // One row per distinct error (same source + function + message).

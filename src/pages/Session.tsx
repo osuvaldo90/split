@@ -9,6 +9,7 @@ import BillToast, {
   ClaimedMessage,
   JoinedMessage,
 } from "../components/BillToast";
+import PhotoCheck from "../components/PhotoCheck";
 import QrCodeButton from "../components/QrCodeButton";
 import TabNavigation from "../components/TabNavigation";
 import { useBillToasts } from "../lib/billToasts";
@@ -315,6 +316,9 @@ export default function Session() {
         {/* Also balances the back button's width, keeping the code centered */}
         <QrCodeButton code={session.code} />
       </div>
+
+      {/* Here, so that an upload's check carries on when switching tabs */}
+      {isHost && <PhotoCheck {...receiptScan.photoCheck} />}
 
       {/* Bottom padding keeps the end of each tab clear of the fixed tab bar.
           Layout's <main> already adds the safe-area inset. */}

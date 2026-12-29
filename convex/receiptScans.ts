@@ -19,7 +19,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { replaceFees, validateFees } from "./fees";
 import { replaceItems, validateItems } from "./items";
-import { getCurrentScan } from "./receipts";
+import { getCurrentScan, requireCheckOff, takePass } from "./receipts";
 import { DAY_MS, scanDayStart } from "./scanLimit";
 import { feeKind, scanFailure } from "./schema";
 import { validateMoney } from "./validation";
@@ -74,11 +74,15 @@ async function addScan(
   return scanId;
 }
 
-/** Saves an uploaded photo on the bill and scans it (host only). */
+/**
+ * Saves an uploaded photo on the bill and scans it (host only). While the photo
+ * check is on, it uses up the photo's pass (see receipts.ts).
+ */
 export const start = mutation({
-  args: startArgs,
-  handler: async (ctx, args): Promise<null> => {
+  args: { ...startArgs, passId: v.optional(v.id("uploadPasses")) },
+  handler: async (ctx, { passId, ...args }): Promise<null> => {
     await requireHost(ctx, args.participantId, args.sessionId);
+    await takePass(ctx, args, args.storageId, passId);
     await ctx.db.patch(args.sessionId, { receiptImageId: args.storageId });
     const scanId = await addScan(ctx, args);
     await ctx.scheduler.runAfter(0, internal.actions.parseReceipt.runScan, {
@@ -97,6 +101,7 @@ export const startFromOldPage = internalMutation({
   args: startArgs,
   handler: async (ctx, args): Promise<Id<"receiptScans">> => {
     await requireHost(ctx, args.participantId, args.sessionId);
+    requireCheckOff();
     const session = await ctx.db.get(args.sessionId);
     if (session?.receiptImageId !== args.storageId) {
       throw new ConvexError("Receipt image not found for this session");

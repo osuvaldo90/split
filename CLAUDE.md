@@ -15,7 +15,7 @@ npm run build           # TypeScript check + Vite build
 # Testing
 npm test                # Run unit tests (Vitest) once
 npm run test:watch      # Run unit tests in watch mode
-npm run test:e2e        # Run Playwright E2E tests (starts a local Convex backend + Vite, needs Node 22+; reuses a dev server already on :5173; receipt scan mocked via convex/e2eReceipt.ts, controlled with `controlScans` in e2e/items-top.ts; cloud session: run `npx playwright install chromium` first)
+npm run test:e2e        # Run Playwright E2E tests (starts a local Convex backend + Vite, needs Node 22+; reuses a dev server already on :5173; receipt scan mocked via convex/e2eReceipt.ts, controlled with `controlScans` in e2e/items-top.ts; e2e/photo-check.spec.ts runs last, because it turns the photo check on for the local backend, and needs challenges.cloudflare.com; cloud session: run `npx playwright install chromium` first)
 npm run test:all        # Run unit + E2E tests
 
 # Lint
@@ -93,6 +93,7 @@ PR descriptions:
 - `sessions.ts` / `participants.ts` / `items.ts` / `claims.ts` / `fees.ts` — CRUD mutations and queries
 - `receiptScans.ts` — A receipt scan from start to end. The host's page only calls `start`, a mutation (Convex sends those again after a lost connection, but not actions). The server then scans and saves everything it finds, or nothing, and the page follows along with the `current` query. Only the bill's current, running scan can change anything; a backstop ends one that never finishes
 - `actions/parseReceipt.ts` — `runScan`, scheduled by `receiptScans:start`, calls Claude Vision API with Structured Outputs (confidence threshold 0.7+, 5-minute deadline) and saves the result. The public `parseReceipt`, `receipts:saveReceiptImage`, `items:addBulk` and `fees:addBulk` are only for pages loaded before `receiptScans.ts` existed; don't call them
+- `turnstile.ts` — The quick Cloudflare Turnstile check before a photo is uploaded, on only while the deployment has both Turnstile keys. `receipts:startUpload` confirms it and gives out a pass (`uploadPasses`) that `receiptScans:start` uses up: one check, one photo, one scan. While it's on, everything that skips it must call `requireCheckOff`. New site addresses go in `ALLOWED_HOSTNAMES` and in the Turnstile widget
 - `scanLimit.ts` — Daily receipt scan limits (whole app: `SCAN_DAILY_LIMIT`, per bill: 10; the day starts at 10:00 UTC). Each scan is counted here right before Claude is called, if it is still the bill's current one. Reaching a limit is returned, not thrown, so it isn't an error; one alert at half the app's limit and one at the limit
 - `receiptNormalizer.ts` — Converts a scan to cents; negative lines become whole-bill discounts
 - `validation.ts` — Input bounds (names ≤100 chars, items ≤200 chars, money ≤$100k)
@@ -104,6 +105,7 @@ PR descriptions:
 - `components/JoinGate.tsx` — The join page, the only place people join a bill. Shown at the bill's address to anyone who hasn't joined; a name typed on the home page comes along in the router state
 - `components/Items.tsx` — The Items tab. People and receipt fold into one row (`components/FoldedTop.tsx`) and open under it. Without items, the host scans the receipt in a card where the items will go (`components/ScanCard.tsx`), so the row has only people. A part never folds by itself over something unfinished: a name being added, a confirmation, or a scan that is running or failed. The host can close the Receipt part of a failed scan, which clears its error for good. The host's name box is always under the names, and a typed name is kept when People folds, until the host leaves the tab (`lib/useAddPerson.ts`). A rescan asks before replacing items (`components/ReceiptCapture.tsx`). With items, the host taps a name under People to claim for them (`components/ClaimBar.tsx`, `lib/claimTarget.ts`): a tap meant for someone else must never land on the host's own share. Claiming carries on when a scan replaces the items
 - `lib/useReceiptScan.ts` — The host's receipt scan: uploads the photo, starts the scan, and turns the server's scan state into what the host sees. Only the upload and its failure are local to the page. Lives in `Session.tsx` so they survive switching tabs
+- `lib/turnstile.ts` — Runs the check in the browser when a photo is picked. Its box (`components/PhotoCheck.tsx`) is in `Session.tsx`, so it survives switching tabs, and usually shows nothing
 - `lib/billToasts.ts` — The pop-ups in `Session.tsx`, on any tab: who joined, and what the host just claimed for the viewer (never what was there when they opened the bill, or came with a spot they took)
 - `components/QrCodeButton.tsx` — Header button and panel with the bill's QR code (full join address, drawn in the browser)
 - `components/Summary.tsx` — The Totals tab: what keeps the bill from being final, your own share, everyone else's, and the whole bill
@@ -113,4 +115,5 @@ PR descriptions:
 
 - `ANTHROPIC_API_KEY` — Required in `.env.local` for receipt OCR
 - `SCAN_DAILY_LIMIT` — Optional, set on the Convex deployment: receipt scans per day for the whole app (default 100, 0 turns scanning off)
+- `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` — Optional, both set on the Convex deployment: turn the photo check on. With only one, it stays off and an alert is sent
 - `VITE_CONVEX_URL` — Set automatically by `npx convex dev`

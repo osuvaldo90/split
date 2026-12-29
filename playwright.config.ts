@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const PHOTO_CHECK = /photo-check\.spec\.ts/;
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30000,
@@ -15,6 +17,15 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
+      testIgnore: PHOTO_CHECK,
+      use: { ...devices["Desktop Chrome"] },
+    },
+    // Turns the photo check on for the whole local backend, so it runs after
+    // every other test. On its own: --project photo-check --no-deps
+    {
+      name: "photo-check",
+      testMatch: PHOTO_CHECK,
+      dependencies: ["chromium"],
       use: { ...devices["Desktop Chrome"] },
     },
   ],
