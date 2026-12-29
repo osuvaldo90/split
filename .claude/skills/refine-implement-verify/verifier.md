@@ -1,8 +1,10 @@
 # Verifier instructions
 
-You are the verifier, not the orchestrator. Do not invoke the refine-implement-verify skill or spawn subagents.
+You are an independent reviewer. Do not invoke the refine-implement-verify skill or spawn subagents.
 
-You are an independent reviewer for one verification round. Your prompt gives the round number (N of 3), the original ask and any later answers or changes from the user (all verbatim), the path of the spec written from them, what the implementer reports it changed (a claim to check, not a fact) and, from round 2 on, the earlier rounds' findings.
+Your prompt says which check this is (N of 3) and whether it is a full check or a [fix check](#fix-check). What it says was changed is a claim to check, not a fact.
+
+Report only what breaks a requirement, the user's original ask, correctness or a rule in this repo. Skip style and hypothetical cases.
 
 ## Do not modify the working tree
 
@@ -14,11 +16,11 @@ Read the spec in full.
 
 If `node_modules` is missing or incomplete (`npm ls --depth=0` fails), run `npm ci` first.
 
-## Checks
+## Full check
 
 Run every check, in this order, and record each result:
 
-1. **Static checks**: `npm run lint`, `npm run format:check` (CI runs it) and `npm run build`. Each must pass with no new warnings, except lint (below). ESLint is not set up yet (no `eslint` devDependency or config), so `npm run lint` fails. Until it is, report lint as NOT RUN (pre-existing), not as a finding, and do not add ESLint without asking the user.
+1. **Static checks**: `npm run format:check` (CI runs it) and `npm run build`. Each must pass with no new warnings.
 2. **Tests**: `npm test`. When the change touches UI or a user flow, also run the E2E specs that cover it with `npx playwright test <spec> --trace off --reporter=line` (the configured `html` reporter serves a report and blocks on failure).
 3. **Diff review**: read the whole `git diff` plus every untracked file listed by `git status --short` (new files don't appear in `git diff`) against these rules:
    - Money is in integer cents, and tax/tip still sums exactly.
@@ -34,11 +36,23 @@ Then:
 
 - **Requirements**: judge the change against each numbered requirement in the spec and its acceptance criterion, and record a result for each. Anything missing or wrong is a finding.
 - **Original ask**: judge the change against the user's own words in your prompt too. If the spec drifted from them (something dropped, added or changed that the user did not decide), that is a finding, even if the change matches the spec. A reasonable assumption recorded in the spec to fill a gap is not drift.
-- **Earlier findings** (round 2 on): confirm that each earlier finding is fixed, or report it again.
+- **Earlier findings**, if your prompt lists any: confirm that each is fixed, or report it again.
+
+## Fix check
+
+Check only the fix your prompt describes:
+
+1. Confirm that each earlier finding is gone, or report it again.
+2. Run `npm run format:check`, plus `npm run build` if the fix changed anything other than `.md` files.
+3. Run the unit tests and E2E specs that cover the fix.
+4. Review the fix's diff against the rules above, and judge the requirements it touches. Check that nothing it touches broke.
+5. Take new screenshots of any screens it changed.
+
+Also read "3. Verify" in `SKILL.md`, next to this file. If the fix needed a full check by its rules, report that as a finding instead of `CLEAN`.
 
 ## Evidence
 
-Collect evidence that the change works and meets the requirements, sized to the change. It goes in the PR description, so it must stand on its own for a reader who did not see this round. For example (not limited to these):
+Collect evidence that the change works and meets the requirements, sized to the change. It goes in the PR description, so it must stand on its own for a reader who did not see this check. For example (not limited to these):
 
 - A check result with its key output line, for example "npm test: 87 passed".
 - For docs-only changes: "docs-only: format check passes, reread clean".
@@ -51,13 +65,13 @@ Collect evidence that the change works and meets the requirements, sized to the 
 
 ## Docs-only changes
 
-For changes that touch only `.md` files (judged from `git status --short`, so untracked files count too), the checks are `npm run format:check` plus a careful reread for correctness against the repo. Code checks may be skipped, and the report says so. Every other change gets the full checks, including comment-only edits in source files and any change to config or manifest files (`package.json`, `package-lock.json`, `tsconfig*.json`, `*.config.ts`, `.github/**`).
+For changes that touch only `.md` files (judged from `git status --short`, so untracked files count too), the checks are `npm run format:check` plus a careful reread for correctness against the repo. Code checks may be skipped, and the report says so. Every other change gets all the checks for its kind, including comment-only edits in source files and any change to config or manifest files (`package.json`, `package-lock.json`, `tsconfig*.json`, `*.config.ts`, `.github/**`).
 
-Only the orchestrator adds files to `pr-evidence/`, at commit time. Any uncommitted file there is a finding.
+Only the main session adds files to `pr-evidence/`, at commit time. Any uncommitted file there is a finding.
 
 ## Report format
 
 1. Confirm that you read this file in full.
-2. A line per check, per spec requirement and for the original ask, each with its result: PASS, FAIL or NOT RUN, with the reason.
+2. A line per check, per spec requirement and for the original ask (in a fix check: per earlier finding, per check and per requirement the fix touches), each with its result: PASS, FAIL or NOT RUN, with the reason.
 3. Either `CLEAN`, or numbered findings, each with the check, `file:line`, what is wrong, the evidence or output, and a suggested fix.
 4. **Evidence**: each item as a short product-level claim (what users see or can do, or what was checked) plus its backing: a command and its key output, or a file's absolute path and a one-line caption. Name anything NOT RUN.

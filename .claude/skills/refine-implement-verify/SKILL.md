@@ -1,58 +1,68 @@
 ---
 name: refine-implement-verify
-description: Use this BEFORE making any change to files in this repo, and before spawning anyone to make one. Required for every non-trivial feature, bug fix, refactor, test, config, dependency or docs change (including CLAUDE.md and this skill). Small, simple changes (a typo, a copy tweak, a one-line fix) may skip it at the main session's judgement. Main session only; not for subagents spawned as refiner, implementer or verifier. It sets the mandatory process - the main session only orchestrates, a refiner subagent checks the ask for gaps, ambiguities and contradictions and writes a spec, an implementer subagent makes the change to that spec, then up to 3 verification rounds each run by a fresh verifier subagent, and commit only after a CLEAN round. Not needed for pure questions, explanations or read-only exploration that changes no files.
+description: Use this BEFORE making any change to files in this repo, and before spawning anyone to make one. Required for every non-trivial feature, bug fix, refactor, test, config, dependency or docs change (including CLAUDE.md and this skill). Small, simple changes (a typo, a copy tweak, a one-line fix) may skip it at the main session's judgement. Main session only; not for verifier or helper subagents. The main session writes a spec and makes the change, a fresh verifier subagent checks it, and nothing is committed until the last check is CLEAN (3 checks at most). Not needed for questions, explanations or read-only exploration.
 ---
 
-# Refine, Implement, then Verify (up to 3 rounds)
+# Refine, Implement, then Verify
 
-This skill is for the main session, the orchestrator, only. If you were spawned as a refiner, implementer or verifier subagent, do not invoke this skill and do not orchestrate: do the role your prompt gives you.
+You are the main session. You refine the ask and make the change yourself, and a fresh subagent checks it. If you were spawned as a subagent, stop here and follow your prompt instead.
 
-You are the orchestrator. Every change to this repo goes through a refine phase, an implement phase and up to three verification rounds, each run by its own subagent. This applies to every non-trivial change: code, tests, config and docs, including `CLAUDE.md` and this skill.
+**Exception for small, simple changes.** You may make a typo fix, a copy tweak, a one-line fix or a small docs edit directly. Run a quick check that fits (for example the relevant unit test or `npm run format:check`), commit only as the user or branch instructions allow, and say in the report that the full workflow was skipped. When in doubt, use the full workflow.
 
-**Exception for small, simple changes.** Use judgement: a typo, a copy tweak, a one-line fix or a small docs edit can be made directly by the main session without subagents. Run whatever quick check fits (for example lint or the relevant unit test) before committing, and say in the report that the full workflow was skipped. When in doubt, use the full workflow.
+## 1. Refine
 
-The subagents' instructions live next to this file, in `refiner.md`, `implementer.md` and `verifier.md`. Each subagent reads its own file (see [Spawning](#spawning)); you do not paste them into prompts. Never just tell a subagent to "follow the refine-implement-verify skill".
+Read the code and docs the ask touches. Look for gaps, ambiguities, and contradictions within the ask, with earlier decisions, or with the repo. Settle each one:
 
-## Roles
+- **Assume** what the repo or a sensible convention can answer, and record the reason.
+- **Ask the user** only when the answer is theirs to decide and would change the result. Give options and a recommendation.
+- Always ask about a contradiction with something the user explicitly said.
 
-- **Orchestrator (you, the main session)**: plans, delegates, relays findings, asks the user, commits and reports. You do not edit files (code, tests or docs), run builds or run tests. Read-only commands (for example `git status`, `git diff`) and the final commit and push are allowed, as is one narrow exception at commit time: copying the `CLEAN` round's screenshot files into `pr-evidence/` (see [Commit and report](#commit-and-report)). You never edit any other file.
-- **Refiner**: a fresh subagent (Agent tool, for example `general-purpose`, not a fork) that checks the ask and writes the spec. It changes nothing in the repo.
-- **Implementer**: a fresh subagent (Agent tool, for example `general-purpose`, not a fork) that makes the change the spec describes.
-- **Verifier**: a fresh subagent for each round (never the refiner or implementer, never a fork), so review is independent.
+Write a short spec outside the repo (for example `<session scratchpad>/<topic>/spec.md`) and never commit it. If the prompt already is a spec, check it and add only what is missing.
 
-## The loop
+The spec holds the user's words verbatim (with later answers and changes), numbered requirements that can be tested and trace to those words, assumptions, and what is out of scope.
 
-1. **Refine**: spawn the refiner. It writes the spec and returns `READY` or `QUESTIONS`.
-   - `QUESTIONS`: ask the user, with the refiner's options and recommendations, and return the answers to the refiner. Repeat until it returns `READY`.
-   - `READY`: briefly tell the user the key assumptions, then go on without waiting for approval.
-2. **Implement**: only once the spec is `READY`, spawn the implementer. If it stops with a question or a problem in the spec, [amend the spec](#amending-the-spec), then have the implementer continue.
-3. **Verify**: spawn a new verifier for the round. It returns `CLEAN` or findings.
-4. **Fix and repeat**:
-   - If the verifier returns findings, send them to an implementer to fix: continue the original one (SendMessage) if available, otherwise spawn a new one with full context. Do not rerun refine, but if a finding is about the spec itself, amend the spec first.
-   - Then start the next round with a new verifier. A fix can break something already checked.
-   - The change is complete only when a round returns `CLEAN`.
-   - **Hard limit: 3 verification rounds.** If round 3 still has findings, you may have them fixed, but there is no round 4: report the change as UNVERIFIED, with the outstanding findings.
+Once no question is open, tell the user the key assumptions and go on without waiting.
 
-### Amending the spec
+## 2. Implement
 
-The spec changes when the implementer or a verifier finds it wrong or incomplete, or when the user changes the ask or rejects an assumption. Stop the affected work, ask the user if the answer is theirs to give, and have the refiner amend the spec: continue the original one (SendMessage) if available, otherwise spawn a new one with full context. Handle its report as in step 1. Once it is `READY`, work continues, and the implementer rereads the spec. You never edit the spec yourself. An amendment does not reset the 3-round limit.
+Subagents are optional, for parallel work or noisy output. Give a helper its task and these rules, which apply to all work on the change, fixes included:
 
-## Commit and report
+- Make the smallest change that meets the spec, and stay in scope.
+- Include tests: unit tests for logic in `convex/`, E2E tests in `e2e/` for user-visible flows.
+- Never add a dependency without the user's yes.
+- Never skip or weaken a test to get green.
+- `npm run format:check` must pass (CI runs it). Fix failures with `npm run format`.
+- If the spec turns out wrong or incomplete, stop and correct it before going on. A helper stops and reports back.
 
-Commit or push only after a `CLEAN` round, and only as the user or branch instructions allow. Never commit the spec. When finishing, state how many rounds it took and what each found, for example: "Round 1: lint error, fixed. Round 2: clean." Name any check that was NOT RUN.
+Also correct the spec when a finding is about it or the user changes the ask. In every case, ask the user first if the answer is theirs.
 
-Evidence:
+## 3. Verify
 
-- Only the `CLEAN` round's evidence counts; earlier rounds' evidence predates the fixes.
-- When committing, copy that round's screenshot files into `pr-evidence/<short-topic>/` in the repo and commit them with the change.
-- Include the evidence in your final report to the user, and in the PR description when the user asks for a PR (see "Commits and pull requests" in `CLAUDE.md`).
+The first check is always a **full check** of the whole change, by a fresh verifier: a new subagent that is not a fork and did not help implement. It returns `CLEAN` or findings.
 
-## Spawning
+If there are findings, fix them and have the fix checked, until a check is `CLEAN` or you reach the limit below:
 
-Each prompt must stand on its own: the subagent has not seen this conversation. Start every prompt with "Read `<repo>/.claude/skills/refine-implement-verify/<role>.md` in full first and follow it.", using the repo's absolute path (for example `/home/user/split`) and `refiner`, `implementer` or `verifier` as the role.
+- **Fix check** (the default): covers only the fix. The same verifier can do it.
+- **Full check** by a fresh verifier: when the fix changes money, claims, stored data, who may do what, or more than the findings needed, or when the spec was corrected since the last check.
 
-- **Refiner prompt** then adds: the user's ask verbatim, the relevant conversation context, any decisions the user already gave, and an absolute spec path outside the repo that is unique to the change (for example `<session scratchpad>/<short-topic>/spec.md`). When a new refiner takes over an existing spec, also add what prompted the update (the user's answers or changes verbatim, or the problem found).
-- **Implementer prompt** then adds: the spec path, as the source of requirements, and, in a fix round, the verifier's findings verbatim.
-- **Verifier prompt** then adds: "Verification round N of 3", an evidence directory outside the repo that is unique to the round (for example `<session scratchpad>/evidence/round-N/`, as an absolute path), the user's original ask and any later answers or changes (all verbatim), the spec path, what the implementer reports it changed, and, from round 2 on, the earlier rounds' findings to confirm as fixed.
+**Three checks at most**, full and fix checks counted together. Nothing resets the count. If the third has findings, do not commit: report the change as UNVERIFIED with those findings, even if you fix them afterwards.
 
-If a report does not confirm that the subagent read its file, or does not follow the "Report format" section at the end of that file, re-prompt the same subagent (SendMessage) to read the file and complete or redo its report, before anything in the working tree changes. This is not a new round, and any findings it already reported stand. If the same subagent can't be continued, spawn a new one for the same round, again before anything changes.
+### The verifier's prompt
+
+The verifier has not seen this conversation. Start with "Read `<repo>/.claude/skills/refine-implement-verify/verifier.md` in full first and follow it.", with the repo's absolute path. Then give:
+
+- "Check N of 3", and whether it is a full check or a fix check
+- the user's ask and any later answers or changes, verbatim
+- the spec's path, and what you changed (it reads the diff itself)
+- an absolute evidence directory outside the repo, new for each check (for example `<session scratchpad>/<topic>/check-N/`)
+- after a fix: the earlier findings, and which files and lines the fix changed, apart from the rest of the diff
+
+When the same verifier does a fix check, send it only what is new. If a report does not confirm reading `verifier.md` or does not follow its report format, have the same verifier complete it, or a fresh one if it is gone, before you change anything. That is not a new check.
+
+## 4. Commit and report
+
+Commit or push only when the last check is `CLEAN` and nothing has changed since, and only as the user or branch instructions allow.
+
+**Evidence** is the full check's, minus anything a later fix made out of date, plus the fix checks' own. When committing, copy its screenshots into `pr-evidence/<topic>/` and commit them with the change. This is the only edit allowed after the last check. Include the evidence in your report, and in the PR if there is one (see "Commits and pull requests" in `CLAUDE.md`).
+
+**Report** each check in order: its kind, what it found, and anything NOT RUN. For a docs-only change, say that code checks were skipped. For example: "Check 1 (full): empty name accepted, fixed. Check 2 (fix): clean. E2E NOT RUN: no browser."

@@ -27,16 +27,15 @@ npm run evidence -- [scenario.ts] [--out <dir>] [--compare <git-ref>] [--keep-ru
 
 To run a single test file: `npx vitest run convex/calculations.test.ts`
 
-## Change Process: Refine, Implement, then Verify (up to 3 rounds)
+## Change Process: Refine, Implement, then Verify
 
-Every non-trivial change to this repo (code, tests, config or docs, including this file) must follow the `refine-implement-verify` skill at `.claude/skills/refine-implement-verify/SKILL.md`. Invoke it with the Skill tool before starting, or read that file if the Skill tool is unavailable. It holds the orchestrator's process; the subagents' instructions are in `refiner.md`, `implementer.md` and `verifier.md` in the same folder. The non-negotiables:
+Every non-trivial change to this repo (code, tests, config or docs, including this file) must follow the `refine-implement-verify` skill. Invoke it with the Skill tool before starting, or read `.claude/skills/refine-implement-verify/SKILL.md` if the tool is unavailable. In short:
 
-- The main session only orchestrates: it plans, delegates, relays findings, asks the user, commits and reports, and never edits files (beyond copying screenshot files into `pr-evidence/` at commit), runs builds or runs tests itself.
-- A refiner subagent first checks the ask for gaps, ambiguities and contradictions and writes a spec outside the repo (never committed). Its questions go to the user, and implementing starts only when the spec is `READY`.
-- An implementer subagent makes the change to that spec, then up to 3 verification rounds follow, each run by a fresh verifier subagent that also collects evidence the change works.
-- Commit only after a round returns `CLEAN`; if round 3 still has findings, report the change as UNVERIFIED.
-- Exception: small, simple changes (a typo, a copy tweak, a one-line fix, a small docs edit) may be made directly by the main session, using judgement; run whatever quick check fits (for example lint or the relevant unit test) before committing. When in doubt, use the full workflow.
-- Subagents spawned as refiner, implementer or verifier read their file (`refiner.md`, `implementer.md` or `verifier.md`), follow it and their prompt, and do not invoke the skill.
+- The main session settles what is unclear in the ask, writes a spec outside the repo, and makes the change.
+- A fresh verifier subagent checks the whole change. After a fix, usually only the fix is checked.
+- Commit only when the last check is `CLEAN`. After three checks with findings left, report the change as UNVERIFIED.
+- Exception: the main session may make small, simple changes (a typo, a copy tweak, a one-line fix, a small docs edit) directly, with a quick check that fits, and say that the full workflow was skipped. When in doubt, use the full workflow.
+- Subagents do not invoke the skill. They follow their prompt.
 
 ## Commits and pull requests
 
@@ -48,7 +47,7 @@ PR descriptions:
 
 - Keep it extremely concise.
 - Describe what changed in the app at a product level (what users see or can do), never code-level changes (files, functions, refactors).
-- End with an **Evidence** part: the proof the work is complete, from the `CLEAN` verification round. For example "Verifiers came back clean (2 rounds)", "Unit tests pass (87)" or screenshots; not limited to these. State anything that was not verified.
+- End with an **Evidence** part: the proof the work is complete, from the verifier's checks. For example "Verifier came back clean (2 checks)", "Unit tests pass (87)" or screenshots; not limited to these. State anything that was not verified.
 - Embed screenshots from `pr-evidence/` with an absolute github.com URL (so it renders in private repos) pinned to the pushed commit's SHA (so it survives branch deletion and squash merges): `![caption](https://github.com/<owner>/<repo>/raw/<sha>/pr-evidence/<topic>/<file>.png)`.
 - Keep each screenshot's repo path, from `pr-evidence/` through `.png`, to 60 characters or fewer: give files short names when copying them into `pr-evidence/`. Longer image links have been rewritten into broken text when the description was saved.
 - After every save of a description with screenshots, and before calling the PR ready, check the PR as GitHub renders it: `gh api repos/<owner>/<repo>/pulls/<n> -H "Accept: application/vnd.github.full+json" --jq .body_html` must show one `<img>` per screenshot, and each image URL must load (`curl -sL -o /dev/null -w '%{http_code} %{content_type}' <url>` prints `200 image/png`). Fix any broken ones and check again.
