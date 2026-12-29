@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expectPeople, openPeople } from "./items-top";
+import { goToBillByCode } from "./home-code";
 
 test.describe("Join Flow", () => {
   // Helper to create a bill and extract the code
@@ -39,20 +40,21 @@ test.describe("Join Flow", () => {
       const guestPage = await guestContext.newPage();
       await guestPage.goto("/");
 
-      // 3. Guest enters the session code
-      await guestPage.fill("input#code", code);
+      // 3. Guest enters the session code, sees whose bill it is and opens it
+      await goToBillByCode(guestPage, code, "Host");
 
-      // 4. Wait for "Bill found!" message
-      await expect(guestPage.locator("text=Bill found!")).toBeVisible();
+      // 4. The join page asks for their name
+      await expect(guestPage.getByText("Join this bill")).toBeVisible();
 
       // 5. Guest enters their name
-      await guestPage.fill("input#name", "Guest");
+      await guestPage.fill("input#join-name", "Guest");
 
       // 6. Click "Join Bill"
       await guestPage.click('button:has-text("Join Bill")');
 
-      // 7. Verify navigation to session page
+      // 7. Verify they are on the bill
       await expect(guestPage).toHaveURL(`/bill/${code}/items`);
+      await expectPeople(guestPage, 2);
     } finally {
       await hostContext.close();
       await guestContext.close();

@@ -2,6 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Browser, type Page } from "@playwright/test";
 import { expectPeople } from "./items-top";
+import { goToBillByCode } from "./home-code";
 
 // The scan of this fixture is mocked, see convex/e2eReceipt.ts
 const RECEIPT_FIXTURE = path.join(
@@ -116,11 +117,8 @@ test.describe("Restaurant name in Recent Bills", () => {
     await scanReceipt(page);
 
     const guest = await openAsGuest(browser, "/");
-    await guest.fill("input#code", code);
-    await expect(guest.getByText("Bill found!")).toBeVisible();
-    await guest.fill("input#name", "Bob");
-    await guest.click('button:has-text("Join Bill")');
-    await expectPeople(guest, 2);
+    await goToBillByCode(guest, code, "Alice");
+    await joinFromLink(guest);
 
     await expectSavedName(guest, code);
     await expectNameAtHome(guest, code);

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { goToBillByCode } from "./home-code";
 
 /** A card on the Tax & Tip tab, found by its heading. */
 function section(page: Page, title: string) {
@@ -15,7 +16,7 @@ test.describe("Host Flow", () => {
     // 2. Enter name in "Your name" input
     await page.fill("input#name", "Alice");
 
-    // 3. Click "Start Bill" button (no code entered = create mode)
+    // 3. Click "Start Bill" button
     await page.click('button:has-text("Start Bill")');
 
     // 4. Wait for navigation to /bill/:code
@@ -203,9 +204,8 @@ test.describe("Host Flow", () => {
     try {
       const guest = await guestContext.newPage();
       await guest.goto("/");
-      await guest.fill("input#code", code);
-      await expect(guest.getByText("Bill found!")).toBeVisible();
-      await guest.fill("input#name", "Bob");
+      await goToBillByCode(guest, code, "Alice");
+      await guest.fill("input#join-name", "Bob");
       await guest.click('button:has-text("Join Bill")');
       await guest.getByRole("link", { name: "Tax & Tip" }).click();
 
