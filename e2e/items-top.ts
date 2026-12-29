@@ -23,6 +23,32 @@ export function receiptButton(page: Page) {
   return topRow(page).getByRole("button", { name: /^Receipt\b/ });
 }
 
+/**
+ * Checks that a second line in the folded row is whole, also on a phone with a
+ * wide font. It can't count on the machine having one, so the letters are spaced
+ * out to 104px. The widest line, "Claim for others", is 97px in DejaVu Sans.
+ */
+export async function expectWholeInWideFont(page: Page, text: string) {
+  const line = topRow(page).getByText(text, { exact: true });
+  const { width, isWhole } = await line.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const textWidth = () => range.getBoundingClientRect().width;
+    const missing = 104 - textWidth();
+    if (missing > 0) {
+      el.style.letterSpacing = `${missing / el.textContent!.length}px`;
+    }
+    const result = {
+      width: textWidth(),
+      isWhole: el.scrollWidth <= el.clientWidth,
+    };
+    el.style.letterSpacing = "";
+    return result;
+  });
+  expect(width).toBeGreaterThan(103);
+  expect(isWhole, `"${text}" is whole`).toBe(true);
+}
+
 export function scanCard(page: Page) {
   return page.getByTestId("scan-card");
 }
@@ -271,5 +297,6 @@ export async function controlUpdates(page: Page) {
       holding = false;
       held.splice(0).forEach((send) => send());
     },
+    heldCount: () => held.length,
   };
 }

@@ -99,8 +99,9 @@ PR descriptions:
 
 ### Frontend (`src/`)
 
-- `pages/Home.tsx` — Create/join sessions, local history via `lib/billHistory.ts`
+- `pages/Home.tsx` — Starts a bill and lists recent bills (`lib/billHistory.ts`). "Have a bill code?" swaps the name box for the code step (`components/BillCodeForm.tsx`), which only opens a bill that exists: it never creates or joins one
 - `pages/Session.tsx` — Main bill workspace; loads the bill's live data and shares it with the tabs
+- `components/JoinGate.tsx` — The join page, the only place people join a bill. Shown at the bill's address to anyone who hasn't joined; a name typed on the home page comes along in the router state
 - `components/Items.tsx` — The Items tab. People and receipt fold into one row (`components/FoldedTop.tsx`) and open under it. Without items, the host scans the receipt in a card where the items will go (`components/ScanCard.tsx`), so the row has only people. A part never folds over something unfinished: a name being added, a confirmation, or a scan that is running or failed. A rescan asks before replacing items (`components/ReceiptCapture.tsx`). With items, the host taps a name under People to claim for them (`components/ClaimBar.tsx`, `lib/claimTarget.ts`): a tap meant for someone else must never land on the host's own share
 - `lib/useReceiptScan.ts` — The host's receipt scan: upload, scan, and saving what it finds. Lives in `Session.tsx` so it survives switching tabs
 - `lib/billToasts.ts` — The pop-ups in `Session.tsx`, on any tab: who joined, and what the host just claimed for the viewer (never what was there when they opened the bill, or came with a spot they took)

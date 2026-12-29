@@ -7,6 +7,7 @@ import {
   deleteItem,
   expectFolded,
   expectScanCard,
+  expectWholeInWideFont,
   item,
   join,
   openPeople,
@@ -142,26 +143,47 @@ test.describe("Claiming for others from the People box", () => {
     await expect(buttons.maya).toHaveAttribute("aria-pressed", "false");
     await expect(chip(host, "Jules")).toHaveCSS("border-style", "dashed");
     await expect(chip(host, "Maya")).toHaveCSS("border-style", "solid");
-    for (const button of Object.values(buttons)) {
-      expect((await box(button)).height).toBeGreaterThanOrEqual(44);
-    }
-    // Keyboard focus shows on each
+    // The chips are as small as a guest's, see E2E-63. Keyboard focus shows on each
     await buttons.jules.focus();
     for (const button of [buttons.jules, buttons.maya, buttons.remove]) {
       if (button !== buttons.jules) await button.focus();
       await host.keyboard.press("Shift+Tab");
       await host.keyboard.press("Tab");
       await expect(button).toBeFocused();
-      await expect(button).toHaveCSS("outline-style", "solid");
+      // The ring around a name is a box of its own, clear of the text
+      const ring = await button.evaluate((el, isName) => {
+        const style = getComputedStyle(el, isName ? "::after" : null);
+        return isName
+          ? [style.borderTopStyle, style.borderTopWidth]
+          : [style.outlineStyle, style.outlineWidth];
+      }, button !== buttons.remove);
+      expect(ring).toEqual(["solid", "2px"]);
     }
 
     // Folded again
     await peopleButton(host).click();
     await expectFolded(host);
     await expect(peopleButton(host)).toHaveText(/3 people\s*Claim for others/);
-    const line = peopleButton(host).getByText("Claim for others");
-    await expect(line).toHaveCSS("font-weight", "600");
-    expect(await isWhole(line)).toBe(true);
+    await expectWholeInWideFont(host, "Claim for others");
+    // It looks like the Receipt box's second line, also hovered. The waits are
+    // for the color transition.
+    const look = async (button: Locator, text: string) => {
+      const line = button.getByText(text, { exact: true });
+      const read = () =>
+        line.evaluate((el) => {
+          const { color, fontWeight, fontSize } = getComputedStyle(el);
+          return { color, fontWeight, fontSize };
+        });
+      await host.mouse.move(0, 0);
+      await host.waitForTimeout(300);
+      const plain = await read();
+      await button.hover();
+      await host.waitForTimeout(300);
+      return { plain, hovered: await read() };
+    };
+    expect(await look(peopleButton(host), "Claim for others")).toEqual(
+      await look(receiptButton(host), "Tap to scan"),
+    );
 
     // Nothing of this for the guest
     await expect(peopleButton(guest)).toHaveText(/3 people\s*1 not joined yet/);
@@ -170,6 +192,87 @@ test.describe("Claiming for others from the People box", () => {
     await expect(part(guest, "people").getByRole("button")).toHaveCount(1);
     await chip(guest, "Jules").getByRole("button").click();
     await expect(guest.getByText("Are you Jules?")).toBeVisible();
+  });
+
+  test("E2E-63: the host's chips are as small as a guest's", async ({
+    open,
+  }) => {
+    const phone = { viewport: { width: 390, height: 844 } };
+    const host = await open(phone);
+    const guest = await open(phone);
+    const code = await startBill(host);
+    await openPeople(host);
+    for (const name of ["Jules", "Bea", "Cleo", "Ravi", "Ines"]) {
+      await addPerson(host, name);
+    }
+    await join(guest, code, "Maya");
+    await join(await open(), code, "Theo");
+    await openPeople(guest);
+    await expect(chip(guest, "Theo")).toBeVisible();
+    await expect(chip(host, "Theo")).toBeVisible();
+
+    const chips = (page: Page) =>
+      page.getByTestId("participants").locator("> *");
+    const rowGap = async (page: Page) => {
+      const boxes = await Promise.all((await chips(page).all()).map(box));
+      const first = boxes[0];
+      const next = boxes.find((b) => b.y > first.y + first.height)!;
+      const bottom = Math.max(
+        ...boxes.filter((b) => b.y < next.y).map((b) => b.y + b.height),
+      );
+      return next.y - bottom;
+    };
+    const expectSmall = async () => {
+      for (const name of ["Dana", "Maya", "Theo", "Jules"]) {
+        const { height } = await box(chip(host, name));
+        const guestHeight = (await box(chip(guest, name))).height;
+        expect(Math.abs(height - guestHeight)).toBeLessThanOrEqual(2);
+        expect(height).toBeLessThanOrEqual(28);
+      }
+      const add = host.getByRole("button", { name: "+ Add person" });
+      expect((await box(add)).height).toBeLessThanOrEqual(28);
+      expect(
+        Math.abs(
+          (await box(add)).height - (await box(chip(guest, "Jules"))).height,
+        ),
+      ).toBeLessThanOrEqual(2);
+      expect(await rowGap(host)).toBeCloseTo(await rowGap(guest), 0);
+
+      // No two things to tap overlap
+      const buttons = await part(host, "people").getByRole("button").all();
+      const areas = await Promise.all(buttons.map(box));
+      areas.forEach((a, i) =>
+        areas.slice(i + 1).forEach((b) => {
+          const overlaps =
+            a.x + a.width > b.x + 0.5 &&
+            b.x + b.width > a.x + 0.5 &&
+            a.y + a.height > b.y + 0.5 &&
+            b.y + b.height > a.y + 0.5;
+          expect(overlaps).toBe(false);
+        }),
+      );
+    };
+    await expectSmall();
+
+    // Same with items, and choosing someone doesn't change the height
+    await peopleButton(guest).click();
+    await addItem(host, "Fries");
+    await expectFolded(host);
+    await openPeople(host);
+    await openPeople(guest);
+    await expectSmall();
+    for (const name of ["Jules", "Maya"]) {
+      const { height } = await box(chip(host, name));
+      await nameButton(host, name).click();
+      await expect(bar(host)).toContainText(`Claiming for ${name}`);
+      await openPeople(host);
+      await expect(nameButton(host, name)).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect((await box(chip(host, name))).height).toBeCloseTo(height, 1);
+      await expectSmall();
+    }
   });
 
   test("E2E-53: the host claims and unclaims for someone who joined, changes person, and is done", async ({

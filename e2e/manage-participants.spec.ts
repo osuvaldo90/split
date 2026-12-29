@@ -1,10 +1,17 @@
-import { test, expect, type Browser, type Page } from "@playwright/test";
+import {
+  test,
+  expect,
+  type Browser,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import {
   controlUpdates,
   expectPeople,
   openPeople,
   peopleButton,
 } from "./items-top";
+import { codeBox, goToBillByCode, openCodeStep } from "./home-code";
 
 async function createBill(browser: Browser) {
   const context = await browser.newContext();
@@ -521,7 +528,7 @@ test.describe("Taking a spot the host added under another spelling", () => {
     }
   });
 
-  test("guest picks their spot on the home page after typing the code", async ({
+  test("guest picks their spot on the join page after typing the code at home", async ({
     browser,
   }) => {
     const host = await createBill(browser);
@@ -534,25 +541,27 @@ test.describe("Taking a spot the host added under another spelling", () => {
       const guestPage = await guestContext.newPage();
       await guestPage.goto("/");
       await guestPage.fill("input#name", "John");
-      await expect(guestPage.getByTestId("spot-picker")).toHaveCount(0);
-      await guestPage.fill("input#code", host.code);
-      await expect(guestPage.locator("text=Bill found!")).toBeVisible();
+      await goToBillByCode(guestPage, host.code, "Host");
+      await expect(guestPage.locator("input#join-name")).toHaveValue("John");
       await spot(guestPage, "Jon").click();
       await expect(spot(guestPage, "Jon")).toHaveAttribute(
         "aria-pressed",
         "true",
       );
 
-      // Changing the code drops the pick
-      await guestPage.fill("input#code", host.code.slice(0, 5));
+      // Going back home drops the pick
+      await guestPage.goBack();
+      await expect(guestPage).toHaveURL("/");
       await expect(guestPage.getByTestId("spot-picker")).toHaveCount(0);
-      await guestPage.fill("input#code", host.code);
+      await guestPage.fill("input#name", "John");
+      await goToBillByCode(guestPage, host.code, "Host");
       await expect(spot(guestPage, "Jon")).toHaveAttribute(
         "aria-pressed",
         "false",
       );
 
       await spot(guestPage, "Jon").click();
+      await expect(guestPage.locator("input#join-name")).toHaveValue("John");
       await guestPage.click('button:has-text("Join Bill")');
       await expect(guestPage).toHaveURL(`/bill/${host.code}/items`);
       await expect(peopleButton(guestPage)).toContainText("2 people");
@@ -800,12 +809,8 @@ test.describe("Taking a spot the host added under another spelling", () => {
       await addPerson(host.page, longName);
 
       const guestPage = await guestContext.newPage();
-      const expectFits = async () => {
-        await spot(guestPage, longName).click();
-        await expect(guestPage.getByTestId("spot-picker")).toContainText(
-          "You'll take",
-        );
-        const box = (await spot(guestPage, longName).boundingBox())!;
+      const expectFits = async (part: Locator) => {
+        const box = (await part.boundingBox())!;
         expect(box.x).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(320);
         const overflow = await guestPage.evaluate(
@@ -817,11 +822,25 @@ test.describe("Taking a spot the host added under another spelling", () => {
       };
 
       await guestPage.goto(`/bill/${host.code}`);
-      await expectFits();
+      await spot(guestPage, longName).click();
+      await expect(guestPage.getByTestId("spot-picker")).toContainText(
+        "You'll take",
+      );
+      await expectFits(spot(guestPage, longName));
+
+      // The code step names the host, so this needs a bill hosted by them
+      await host.page.goto("/");
+      await host.page.fill("input#name", longName);
+      await host.page.click('button:has-text("Start Bill")');
+      await expect(host.page).toHaveURL(/\/bill\/[A-Z0-9]{6}/);
+      const longHostCode = host.page.url().match(/\/bill\/([A-Z0-9]{6})/)![1];
 
       await guestPage.goto("/");
-      await guestPage.fill("input#code", host.code);
-      await expectFits();
+      await openCodeStep(guestPage);
+      await codeBox(guestPage).fill(longHostCode);
+      const found = guestPage.getByText(`Bill found, hosted by ${longName}.`);
+      await expect(found).toBeVisible();
+      await expectFits(found);
     } finally {
       await host.context.close();
       await guestContext.close();

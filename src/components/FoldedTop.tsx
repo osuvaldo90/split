@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Doc } from "../../convex/_generated/dataModel";
 import type { ReceiptScanState } from "../lib/useReceiptScan";
 import { FOCUS_RING } from "../lib/styles";
@@ -49,6 +50,11 @@ export default function FoldedTop({
         ? "Add people"
         : people.map((p) => p.name).join(", ");
 
+  // Side by side, the host's boxes are narrow, and what they say has to be whole
+  // whatever the phone's font: the second line gets the space under the arrow,
+  // and the smallest phones go without the icon.
+  const isNarrow = isHost && hasItems;
+
   let receiptDetail = "View photo";
   if (scanStep === "uploading" || scanStep === "processing") {
     receiptDetail = "Reading...";
@@ -70,13 +76,16 @@ export default function FoldedTop({
         data-focus-target="people"
         className={buttonClass(peopleOpen)}
       >
-        <Icon d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+        <Icon
+          isNarrow={isNarrow}
+          d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
+        />
         <Lines
           title={people.length === 1 ? "1 person" : `${people.length} people`}
           detail={offersClaiming ? "Claim for others" : peopleDetail}
-          isDetailBlue={offersClaiming}
+          arrow={isNarrow && <Arrow open={peopleOpen} />}
         />
-        <Arrow open={peopleOpen} />
+        {!isNarrow && <Arrow open={peopleOpen} />}
       </button>
       {(isHost ? hasItems : hasPhoto) && (
         <button
@@ -93,9 +102,15 @@ export default function FoldedTop({
           data-focus-target="receipt"
           className={buttonClass(isHost && receiptOpen)}
         >
-          <Icon d="M9 8h6m-6 4h6M5 3h14v18l-2.33-2-2.34 2L12 19l-2.33 2-2.34-2L5 21V3z" />
-          <Lines title="Receipt" detail={receiptDetail} />
-          {isHost && <Arrow open={receiptOpen} />}
+          <Icon
+            isNarrow={isNarrow}
+            d="M9 8h6m-6 4h6M5 3h14v18l-2.33-2-2.34 2L12 19l-2.33 2-2.34-2L5 21V3z"
+          />
+          <Lines
+            title="Receipt"
+            detail={receiptDetail}
+            arrow={isNarrow && <Arrow open={receiptOpen} />}
+          />
         </button>
       )}
     </div>
@@ -113,31 +128,29 @@ function buttonClass(open: boolean) {
 function Lines({
   title,
   detail,
-  isDetailBlue = false,
+  arrow,
 }: {
   title: string;
   detail: string;
-  isDetailBlue?: boolean;
+  // At the end of the first line
+  arrow?: ReactNode;
 }) {
   return (
     <span className="flex-1 min-w-0">
-      <span className="block whitespace-nowrap text-sm leading-[18px] font-medium">
+      <span className="flex items-center justify-between whitespace-nowrap text-sm leading-[18px] font-medium">
         {title}
+        {arrow}
       </span>{" "}
-      <span
-        className={`block truncate text-xs ${isDetailBlue ? "font-semibold text-blue-700" : ""}`}
-      >
-        {detail}
-      </span>
+      <span className="block truncate text-xs">{detail}</span>
     </span>
   );
 }
 
-function Icon({ d }: { d: string }) {
+function Icon({ d, isNarrow }: { d: string; isNarrow: boolean }) {
   return (
     <svg
       aria-hidden="true"
-      className="h-5 w-5 shrink-0"
+      className={`h-5 w-5 shrink-0 ${isNarrow ? "max-[349px]:hidden" : ""}`}
       fill="none"
       viewBox="0 0 24 24"
       stroke="currentColor"

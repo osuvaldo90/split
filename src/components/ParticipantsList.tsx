@@ -163,10 +163,7 @@ export default function ParticipantsList({
             : "Add someone, then tap their name to claim for them."}
         </p>
       )}
-      <div
-        className={`flex flex-wrap ${isHost ? "gap-2" : "gap-1.5"}`}
-        data-testid="participants"
-      >
+      <div className="flex flex-wrap gap-1.5" data-testid="participants">
         {participants.map((participant) => {
           const isPlaceholder = participant.addedByHost === true;
           if (isHost) {
@@ -252,7 +249,7 @@ export default function ParticipantsList({
           <button
             onClick={() => setIsAdding(true)}
             data-focus-target="add-person"
-            className={`min-h-[46px] px-4 border border-dashed border-gray-400 rounded-full text-sm text-gray-600 hover:border-gray-500 hover:text-gray-700 transition-colors ${FOCUS_RING}`}
+            className={`px-2 py-0.5 border border-dashed border-gray-300 rounded-full text-sm text-gray-600 hover:border-gray-400 hover:text-gray-700 transition-colors ${FOCUS_RING}`}
           >
             + Add person
           </button>
@@ -388,7 +385,8 @@ export default function ParticipantsList({
 }
 
 // A person as the host sees them. With items on the bill, tapping anyone but
-// the host selects them for "Claim for" mode.
+// the host selects them for "Claim for" mode. As small as the chips a guest
+// sees, on purpose.
 function HostChip({
   person,
   hasItems,
@@ -406,20 +404,21 @@ function HostChip({
 }) {
   const { name } = person;
   const isPlaceholder = person.addedByHost === true;
-  // Inside the outline of the chip, which the buttons fill
-  const focusRing = `focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+  // The name's focus ring is drawn in the chip's padding, clear of the text
+  const nameFocusRing = `relative outline-hidden focus-visible:after:absolute focus-visible:after:-inset-x-1 focus-visible:after:rounded-full focus-visible:after:border-2 focus-visible:after:pointer-events-none ${
     isSelected
-      ? "focus-visible:outline-white"
-      : "focus-visible:outline-blue-600"
+      ? "focus-visible:after:-inset-y-0.5 focus-visible:after:border-white"
+      : "focus-visible:after:-inset-y-[3px] focus-visible:after:border-blue-600"
   }`;
 
   let look: string;
-  if (isSelected) look = "border-blue-500 bg-blue-500 text-white";
+  if (isSelected) look = "border border-blue-500 bg-blue-500 text-white";
   else if (onTap) {
-    look = `bg-white text-blue-700 ${isPlaceholder ? "border-dashed border-blue-500" : "border-blue-300"}`;
-  } else if (hasItems) look = "border-transparent";
-  else if (isPlaceholder) look = "border-dashed border-gray-300 bg-white";
-  else look = "border-transparent bg-gray-100";
+    look = `border bg-white text-blue-700 ${isPlaceholder ? "border-dashed border-blue-500" : "border-blue-300"}`;
+  } else if (hasItems) look = "";
+  else if (isPlaceholder)
+    look = "border border-dashed border-gray-300 bg-white";
+  else look = "bg-gray-100";
 
   const label = (
     <>
@@ -442,7 +441,7 @@ function HostChip({
   return (
     <div
       data-testid="participant-chip"
-      className={`flex max-w-full min-w-0 min-h-[46px] border rounded-full text-sm ${look}`}
+      className={`flex items-center gap-1 max-w-full min-w-0 px-2 py-0.5 rounded-full text-sm ${look}`}
     >
       {onTap ? (
         <button
@@ -450,12 +449,12 @@ function HostChip({
           onClick={onTap}
           aria-pressed={isSelected}
           aria-label={`Claim items for ${name}${isPlaceholder ? ", not joined yet" : ""}`}
-          className={`flex items-center gap-1.5 min-w-[44px] min-h-[44px] pl-3.5 pr-2.5 rounded-full ${focusRing}`}
+          className={`flex items-center gap-1 min-w-0 rounded-full ${nameFocusRing}`}
         >
           {isSelected && (
             <svg
               aria-hidden="true"
-              className="h-4 w-4 shrink-0"
+              className="h-3.5 w-3.5 shrink-0"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -469,21 +468,17 @@ function HostChip({
           {label}
         </button>
       ) : (
-        <div
-          className={`flex items-center gap-1.5 min-w-0 ${
-            hasItems ? "px-1" : onRemove ? "pl-3.5 pr-1" : "px-3.5"
-          }`}
-        >
-          {label}
-        </div>
+        label
       )}
       {onRemove && (
         <button
           type="button"
           onClick={onRemove}
           aria-label={`Remove ${name} from bill`}
-          className={`shrink-0 flex items-center justify-center w-9 min-h-[44px] rounded-full transition-colors ${focusRing} ${
-            isSelected ? "hover:bg-blue-600" : "text-gray-600 hover:bg-gray-200"
+          className={`shrink-0 p-1 -mr-1 rounded-full transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+            isSelected
+              ? "hover:bg-blue-600 focus-visible:outline-white"
+              : "text-gray-600 hover:bg-gray-200 focus-visible:outline-blue-600"
           }`}
         >
           <svg
